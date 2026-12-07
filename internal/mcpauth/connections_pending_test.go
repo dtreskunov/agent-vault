@@ -4,7 +4,39 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+
+	"github.com/Infisical/agent-vault/internal/oauthrelay"
 )
+
+func TestManagedMCPFreshRegistrationKeepsConnection(t *testing.T) {
+	m, db, _ := testManager(t)
+	a := newAuthority(t, m)
+	ctx := context.Background()
+	const id = "CONN_FRESH"
+	user, library, _ := managedMCPFixture(t, m, db, id)
+	before, oldClient := completeManagedMCP(t, m, a, user, library, id)
+
+	started, err := m.StartConnection(ctx, library, user, id, "mcp_oauth", a.server.URL+"/mcp", "", "BananaClaw (Denis Treskunov)", []string{"read"}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current, err := m.ConnectionAccount(ctx, library, id)
+	if err != nil || current.Client.ID != oldClient || current.AccessToken != before.AccessToken || current.RefreshToken != before.RefreshToken {
+		t.Fatal("restarting sign-in changed the existing account", err)
+	}
+	code, newClient := a.code(t, started)
+	if newClient == oldClient {
+		t.Fatal("restarting sign-in reused the old registration")
+	}
+	result, err := m.Complete(ctx, oauthrelay.Input{State: started.State, Code: code, Issuer: a.server.URL, UserID: user}, func(string) error { return nil })
+	if err != nil || result.Status != "connected" || result.ConnectionID != id {
+		t.Fatal("fresh registration did not reconnect the same connection", err, result)
+	}
+	current, err = m.ConnectionAccount(ctx, library, id)
+	if err != nil || current.Client.ID != newClient {
+		t.Fatal("completed sign-in did not save the new registration", err)
+	}
+}
 
 func TestManagedMCPClientDisplayNameReuseAndChange(t *testing.T) {
 	m, db, _ := testManager(t)
@@ -12,7 +44,7 @@ func TestManagedMCPClientDisplayNameReuseAndChange(t *testing.T) {
 	ctx := context.Background()
 	user, library, _ := managedMCPFixture(t, m, db, "CONN_NAMED")
 	for _, name := range []string{"BananaClaw (Denis Treskunov)", "BananaClaw (Denis Treskunov)", "Other brand (Denis Treskunov)"} {
-		if _, err := m.StartConnection(ctx, library, user, "CONN_NAMED", "mcp_oauth", authority.server.URL+"/mcp", "", name, nil); err != nil {
+		if _, err := m.StartConnection(ctx, library, user, "CONN_NAMED", "mcp_oauth", authority.server.URL+"/mcp", "", name, nil, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -29,12 +61,12 @@ func TestManagedMCPNewestConsentAndDraftClientCleanup(t *testing.T) {
 	authority := newAuthority(t, m)
 	ctx := context.Background()
 	user, library, _ := managedMCPFixture(t, m, db, "CONN_DRAFT")
-	first, err := m.StartConnection(ctx, library, user, "CONN_DRAFT", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil)
+	first, err := m.StartConnection(ctx, library, user, "CONN_DRAFT", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	second, err := m.StartConnection(ctx, library, user, "CONN_DRAFT", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil)
+	second, err := m.StartConnection(ctx, library, user, "CONN_DRAFT", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +95,7 @@ func TestManagedMCPLocalDraftRemovalDoesNotContactProvider(t *testing.T) {
 	authority := newAuthority(t, m)
 	ctx := context.Background()
 	user, library, _ := managedMCPFixture(t, m, db, "CONN_LOCAL")
-	start, err := m.StartConnection(ctx, library, user, "CONN_LOCAL", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil)
+	start, err := m.StartConnection(ctx, library, user, "CONN_LOCAL", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

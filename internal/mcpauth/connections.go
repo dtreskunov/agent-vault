@@ -14,8 +14,9 @@ import (
 
 type managedFlowKey struct{}
 type managedFlowIdentity struct {
-	User, Connection string
-	Scopes           []string
+	User, Connection  string
+	Scopes            []string
+	FreshRegistration bool
 }
 
 func clientRecordKey(ctx context.Context, issuer string) string {
@@ -28,7 +29,7 @@ func clientRecordKey(ctx context.Context, issuer string) string {
 // StartConnection reuses discovery, configured apps, PKCE and encrypted OAuth
 // records but pins the native connection key instead of guessing an account by
 // resource or provider identity.
-func (m *Manager) StartConnection(ctx context.Context, vault, user, id, kind, resource, app, clientName string, scopes []string) (*Started, error) {
+func (m *Manager) StartConnection(ctx context.Context, vault, user, id, kind, resource, app, clientName string, scopes []string, freshRegistration bool) (*Started, error) {
 	clientName, valid := CleanClientName(clientName)
 	if !valid {
 		return nil, failure("invalid_client_name", "Client name must be at most 100 characters without control characters")
@@ -36,7 +37,10 @@ func (m *Manager) StartConnection(ctx context.Context, vault, user, id, kind, re
 	if clientName == "" {
 		clientName = "AgentVault"
 	}
-	ctx = context.WithValue(ctx, managedFlowKey{}, managedFlowIdentity{User: user, Connection: id, Scopes: scopes})
+	if freshRegistration && (kind != "mcp_oauth" || app != "") {
+		return nil, failure("registration_unavailable", "Fresh registration is only available for connections using service registration")
+	}
+	ctx = context.WithValue(ctx, managedFlowKey{}, managedFlowIdentity{User: user, Connection: id, Scopes: scopes, FreshRegistration: freshRegistration})
 	if kind == "oauth_app" {
 		return m.StartAccount(ctx, vault, app, scopes, "")
 	}

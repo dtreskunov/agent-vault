@@ -54,10 +54,11 @@ func (s *Server) handleConnectionOAuthStart(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	var in struct {
-		ResourceURL string   `json:"resource_url"`
-		AppID       string   `json:"app_id"`
-		Scopes      []string `json:"scopes"`
-		ClientName  string   `json:"client_name"`
+		ResourceURL       string   `json:"resource_url"`
+		AppID             string   `json:"app_id"`
+		Scopes            []string `json:"scopes"`
+		ClientName        string   `json:"client_name"`
+		FreshRegistration bool     `json:"fresh_registration"`
 	}
 	if !decodeManaged(w, r, &in) {
 		return
@@ -71,6 +72,10 @@ func (s *Server) handleConnectionOAuthStart(w http.ResponseWriter, r *http.Reque
 	// repurpose a connection or carry old recipients to a different authority.
 	if (in.ResourceURL != "" && in.ResourceURL != c.ResourceURL) || (in.AppID != "" && in.AppID != c.AppID) {
 		jsonCodedError(w, 409, "connection_identity_conflict", "Create a separate connection for a different resource or OAuth app")
+		return
+	}
+	if in.FreshRegistration && (c.Kind != "mcp_oauth" || c.AppID != "") {
+		jsonCodedError(w, 400, "registration_unavailable", "Fresh registration is only available for connections using service registration")
 		return
 	}
 	scopes := in.Scopes
@@ -100,7 +105,7 @@ func (s *Server) handleConnectionOAuthStart(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	started, err := s.mcpOAuth.StartConnection(r.Context(), c.library, a.ID, c.ID, c.Kind, c.ResourceURL, c.AppID, clientName, scopes)
+	started, err := s.mcpOAuth.StartConnection(r.Context(), c.library, a.ID, c.ID, c.Kind, c.ResourceURL, c.AppID, clientName, scopes, in.FreshRegistration)
 	if s.mcpError(w, err) {
 		return
 	}

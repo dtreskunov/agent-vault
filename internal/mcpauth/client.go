@@ -147,6 +147,10 @@ func (m *Manager) StoreApp(ctx context.Context, vault string, client Client) err
 }
 
 func (m *Manager) chooseClient(ctx context.Context, vault string, discovery *Discovery, register bool, name string, appID ...string) (*Client, error) {
+	identity, _ := ctx.Value(managedFlowKey{}).(managedFlowIdentity)
+	if identity.FreshRegistration && discovery.Server.RegistrationEndpoint == "" {
+		return nil, failure("registration_unavailable", "This service does not support dynamic client registration")
+	}
 	if len(appID) != 0 && appID[0] != "" {
 		if err := appIDValid(appID[0]); err != nil {
 			return nil, err
@@ -164,7 +168,7 @@ func (m *Manager) chooseClient(ctx context.Context, vault string, discovery *Dis
 		if !register {
 			return &Client{Kind: "registered"}, nil
 		}
-		return m.registeredClient(ctx, vault, discovery, false, name)
+		return m.registeredClient(ctx, vault, discovery, identity.FreshRegistration, name)
 	}
 	if client, err := m.app(ctx, vault, discovery.Server.Issuer); err == nil {
 		return client, nil

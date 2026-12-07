@@ -39,7 +39,7 @@ func managedMCPFixture(t *testing.T, m *Manager, db *store.SQLStore, id string) 
 func completeManagedMCP(t *testing.T, m *Manager, authority *authority, user, library, id string) (*Account, string) {
 	t.Helper()
 	ctx := context.Background()
-	started, err := m.StartConnection(ctx, library, user, id, "mcp_oauth", authority.server.URL+"/mcp", "", "BananaClaw (Denis Treskunov)", []string{"read"})
+	started, err := m.StartConnection(ctx, library, user, id, "mcp_oauth", authority.server.URL+"/mcp", "", "BananaClaw (Denis Treskunov)", []string{"read"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func TestManagedMCPCompletionRechecksDisabledNativeUser(t *testing.T) {
 	authority := newAuthority(t, m)
 	ctx := context.Background()
 	user, library, _ := managedMCPFixture(t, m, db, "CONN_DISABLE")
-	start, err := m.StartConnection(ctx, library, user, "CONN_DISABLE", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil)
+	start, err := m.StartConnection(ctx, library, user, "CONN_DISABLE", "mcp_oauth", authority.server.URL+"/mcp", "", "", nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}
