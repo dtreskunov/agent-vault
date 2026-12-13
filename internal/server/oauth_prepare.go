@@ -7,6 +7,9 @@ import (
 )
 
 func (s *Server) PrepareGateway(ctx context.Context) error {
+	if s.installationServicesErr != nil {
+		return s.installationServicesErr
+	}
 	s.oauthPrepare.Do(func() {
 		if s.mcpOAuth == nil {
 			if db, _ := s.connectionSQL(); db != nil {

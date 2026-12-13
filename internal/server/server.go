@@ -19,6 +19,7 @@ import (
 
 	"net"
 
+	"github.com/Infisical/agent-vault/internal/broker"
 	"github.com/Infisical/agent-vault/internal/brokercore"
 	"github.com/Infisical/agent-vault/internal/crypto"
 	"github.com/Infisical/agent-vault/internal/gatewayconfig"
@@ -97,6 +98,9 @@ type Server struct {
 	infisicalDynamic *infisical.DynamicResolver
 	oauthRefresher   *oauth.Refresher
 	telemetry        *telemetry.Telemetry
+
+	installationServices    map[string]broker.Service
+	installationServicesErr error
 }
 
 // lockVault acquires the per-vault mutation lock via the store's
@@ -808,9 +812,12 @@ func New(addr string, store Store, encKey []byte, notifier *notify.Notifier, ini
 
 	rlCfg, _ := ratelimit.LoadFromEnv()
 	rl := ratelimit.New(rlCfg)
+	installationServices, installationServicesErr := loadInstallationServices()
 
 	s := &Server{
-		mux: mux,
+		mux:                     mux,
+		installationServices:    installationServices,
+		installationServicesErr: installationServicesErr,
 		httpServer: &http.Server{
 			Addr:              addr,
 			Handler:           securityHeaders(rl.GlobalMiddleware(logger)(headless.Wrap(mux))),

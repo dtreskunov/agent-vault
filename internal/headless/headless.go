@@ -120,6 +120,8 @@ func writeTokenFile(path, token string) error {
 	return os.Rename(f.Name(), path)
 }
 
+const InstallationServicePrefix = "/v1/installation/services/"
+
 // Wrap removes the UI, human-account surface, SMTP and cookie authentication.
 func Wrap(next http.Handler) http.Handler {
 	if !gatewayconfig.Headless() {
@@ -127,14 +129,17 @@ func Wrap(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		disabled := path != "/health" && path != "/discover" && !strings.HasPrefix(path, "/v1/")
-		for _, part := range strings.Split(path, "/") {
-			disabled = disabled || part == "auth" || part == "users" || part == "invites" || part == "email"
-		}
-		if !strings.HasPrefix(path, "/v1/managed-users") {
-			installationService := path == "/v1/installation/services/inference"
-			if !installationService {
-				for _, part := range strings.Split(path, "/") {
+		service, installation := strings.CutPrefix(path, InstallationServicePrefix)
+		var disabled bool
+		if installation {
+			disabled = service == "" || strings.Contains(service, "/") ||
+				(r.Method != http.MethodGet && r.Method != http.MethodPut)
+		} else {
+			disabled = path != "/health" && path != "/discover" && !strings.HasPrefix(path, "/v1/")
+			managed := strings.HasPrefix(path, "/v1/managed-users")
+			for _, part := range strings.Split(path, "/") {
+				disabled = disabled || part == "auth" || part == "users" || part == "invites" || part == "email"
+				if !managed {
 					disabled = disabled || part == "credentials" || part == "services" || part == "keys" || part == "key-sets" || part == "oauth-apps" || part == "accounts" || part == "mcp-oauth" || part == "proposals"
 				}
 			}

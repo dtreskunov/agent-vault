@@ -41,17 +41,37 @@ the token on the host, never in a container mount.
 
 ### Host-side REST administration
 
-In headless mode, the instance-owner `nanoclaw-host` agent can configure a
-reviewed installation service with `PUT /v1/installation/services/{service}`.
-The first supported service is `inference`; its body contains the allowlisted
-`provider` and `model`, plus `api_key` (write-only). The gateway derives the
-exact HTTPS destination from that service definition; callers cannot supply
-an endpoint. Setup and rotation cannot change the service's destination.
-`GET` returns only the provider, model, exact endpoint and dedicated
-`hosted-service-inference` vault after checking its exclusive host membership,
-static HTTPS service, and deny policies. Managed users cannot receive grants
-to any `hosted-service-*` vault. This API does not enable the standalone
-credential, service, or human-account routes.
+In headless mode, the gateway operator approves installation services with
+`AGENT_VAULT_INSTALLATION_SERVICES_FILE`, a non-secret JSON file read at
+startup. Keep it writable only by the gateway operator, outside NanoClaw
+runner mounts. Services are disabled if there is no list. Each ID has one exact
+hostname and path on HTTPS port 443, an authentication `header`, and an
+optional `prefix` such as `"Bearer "`. Example:
+
+```json
+[
+  {
+    "id": "shared-api",
+    "host": "api.example.com",
+    "path": "/v1/messages",
+    "header": "Authorization",
+    "prefix": "Bearer "
+  }
+]
+```
+
+The instance-owner `nanoclaw-host` agent can provision or rotate a key with
+`PUT /v1/installation/services/{service}`. The write-only `api_key` is
+accompanied by the expected `endpoint` (host plus path), `header` and optional
+`prefix`. These fields must match operator config; they can't register or
+redirect a service. `GET` returns only the endpoint, header, prefix and
+`hosted-service-<service>` vault after checking the stored route, exclusive
+host membership and deny policies. The gateway does not interpret model or
+provider names. On restart, a removed approval disables access to the stored
+key. A changed route or header also denies access and does not move an
+existing key; provision a new service ID to intentionally change scope.
+Managed users cannot receive grants to these vaults. This API does not
+enable the standalone credential, service, or human-account routes.
 
 NanoClaw administers the headless gateway over REST, not the administrative
 CLI. `agent-vault vault create` and `agent-vault vault service` require a

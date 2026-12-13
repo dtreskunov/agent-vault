@@ -5,7 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
+	"os"
+	"path"
 	"reflect"
 	"strings"
 
@@ -16,41 +20,85 @@ import (
 	"github.com/Infisical/agent-vault/internal/headless"
 	"github.com/Infisical/agent-vault/internal/statickeys"
 	"github.com/Infisical/agent-vault/internal/store"
+	"golang.org/x/net/http/httpguts"
 )
 
-const installationServiceRoute = "/v1/installation/services/{service}"
-const inferenceServiceID = "inference"
-const inferenceServiceProvider = "minimax"
-const inferenceServiceModel = "MiniMax-M4"
-const inferenceCredentialKey = "INFERENCE_API_KEY"
+const installationServiceRoute = headless.InstallationServicePrefix + "{service}"
+const installationServiceKey = "INSTALLATION_SERVICE_API_KEY"
 
 var errInstallationService = errors.New("installation service vault is not exclusive to the host or has unexpected configuration")
 
-type installationServiceConfig struct {
-	Provider string `json:"provider"`
-	Model    string `json:"model"`
+type installationServiceScope struct {
 	Endpoint string `json:"endpoint"`
-	Vault    string `json:"vault"`
+	Header   string `json:"header"`
+	Prefix   string `json:"prefix"`
+}
+
+type installationServiceConfig struct {
+	installationServiceScope
+	Vault string `json:"vault"`
 }
 
 func installationServiceVault(serviceID string) string {
 	return "hosted-service-" + serviceID
 }
 
-func installationServiceDefinition(serviceID, provider, model string) (broker.Service, bool) {
-	if serviceID != inferenceServiceID || provider != inferenceServiceProvider || model != inferenceServiceModel {
-		return broker.Service{}, false
+func installationScope(service broker.Service) installationServiceScope {
+	return installationServiceScope{Endpoint: service.MatcherPattern(), Header: service.Auth.Header, Prefix: service.Auth.Prefix}
+}
+
+func loadInstallationServices() (map[string]broker.Service, error) {
+	const env = "AGENT_VAULT_INSTALLATION_SERVICES"
+	raw := os.Getenv(env)
+	if raw == "" || !gatewayconfig.Headless() {
+		return nil, nil
 	}
-	return broker.Service{
-		Name:      inferenceServiceID,
-		Host:      "api.minimax.io",
-		Path:      "/anthropic/v1/messages",
-		HTTPSOnly: true,
-		Auth:      broker.Auth{Type: "api-key", Key: inferenceCredentialKey, Header: "x-api-key"},
-	}, true
+	var definitions []struct {
+		ID     string `json:"id"`
+		Host   string `json:"host"`
+		Path   string `json:"path"`
+		Header string `json:"header"`
+		Prefix string `json:"prefix"`
+	}
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&definitions); err != nil || definitions == nil || d.Decode(new(any)) != io.EOF {
+		return nil, fmt.Errorf("%s must be a JSON array of installation service definitions", env)
+	}
+	services := make(map[string]broker.Service, len(definitions))
+	for _, entry := range definitions {
+		host := strings.ToLower(entry.Host)
+		cleanPath := path.Clean(entry.Path)
+		if cleanPath != "/" && strings.HasSuffix(entry.Path, "/") {
+			cleanPath += "/"
+		}
+		if broker.ValidateSlug(entry.ID) != nil || strings.Contains(host, "*") || strings.TrimSpace(host) != host ||
+			broker.ValidateHost(host) != nil || entry.Path != cleanPath || strings.ContainsAny(entry.Path, "*%") ||
+			broker.ValidatePath(entry.Path) != nil ||
+			!httpguts.ValidHeaderFieldName(entry.Header) || !httpguts.ValidHeaderFieldValue(entry.Prefix) {
+			return nil, fmt.Errorf("%s contains an invalid service ID, exact HTTPS destination or authentication header", env)
+		}
+		header := strings.ToLower(entry.Header)
+		switch header {
+		case "host", "content-length", "connection", "transfer-encoding", "proxy-authorization", "upgrade", "te", "trailer":
+			return nil, fmt.Errorf("%s cannot use a routing or framing header for authentication", env)
+		}
+		if _, duplicate := services[entry.ID]; duplicate {
+			return nil, fmt.Errorf("%s repeats service %q", env, entry.ID)
+		}
+		services[entry.ID] = broker.Service{
+			Name: entry.ID, Host: host, Path: entry.Path, HTTPSOnly: true,
+			Auth: broker.Auth{Type: "api-key", Key: installationServiceKey, Header: header, Prefix: entry.Prefix},
+		}
+	}
+	return services, nil
 }
 
 func (s *Server) installationServiceConfig(ctx context.Context, serviceID string, vault *store.Vault) (*installationServiceConfig, *broker.Service, error) {
+	definition, approved := s.installationServices[serviceID]
+	if !approved {
+		return nil, nil, errInstallationService
+	}
 	host, err := s.store.GetAgentByName(ctx, headless.AgentName)
 	if err != nil {
 		return nil, nil, err
@@ -93,24 +141,18 @@ func (s *Server) installationServiceConfig(ctx context.Context, serviceID string
 	if len(services) == 0 && len(keys) == 0 {
 		return nil, nil, nil
 	}
-	if len(services) != 1 || len(keys) != 1 || keys[0].Key != inferenceCredentialKey || keys[0].Type != "static" {
+	if len(services) != 1 || len(keys) != 1 || keys[0].Key != installationServiceKey || keys[0].Type != "static" {
 		return nil, nil, errInstallationService
 	}
 	current := services[0]
-	if current.Name != inferenceServiceID || current.Path != "" || !current.HTTPSOnly || !current.IsEnabled() ||
-		len(current.Substitutions) != 0 {
-		return nil, nil, errInstallationService
-	}
-	definition, ok := installationServiceDefinition(serviceID, inferenceServiceProvider, inferenceServiceModel)
-	if !ok || definition.Host+definition.Path != current.Host || current.Path != "" ||
+	if current.Name != serviceID || current.Path != "" || !current.HTTPSOnly || !current.IsEnabled() ||
+		len(current.Substitutions) != 0 || current.Host != definition.MatcherPattern() ||
 		!reflect.DeepEqual(current.Auth, definition.Auth) {
 		return nil, nil, errInstallationService
 	}
 	selection := &installationServiceConfig{
-		Provider: inferenceServiceProvider,
-		Model:    inferenceServiceModel,
-		Endpoint: definition.Host + definition.Path,
-		Vault:    vault.Name,
+		installationServiceScope: installationScope(definition),
+		Vault:                    vault.Name,
 	}
 	return selection, &definition, nil
 }
@@ -144,29 +186,31 @@ func (s *Server) handleInstallationService(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	serviceID := r.PathValue("service")
-	if serviceID != inferenceServiceID {
+	service, approved := s.installationServices[serviceID]
+	if !approved {
 		http.NotFound(w, r)
 		return
 	}
 	write := r.Method == http.MethodPut
 	var input struct {
-		Provider string `json:"provider"`
-		Model    string `json:"model"`
-		APIKey   string `json:"api_key"`
+		installationServiceScope
+		APIKey string `json:"api_key"`
 	}
-	var service broker.Service
 	if write {
 		if !decodeManaged(w, r, &input) {
 			return
 		}
-		var ok bool
-		service, ok = installationServiceDefinition(serviceID, input.Provider, input.Model)
-		if !ok || input.APIKey == "" || len(input.APIKey) > 16<<10 || strings.ContainsAny(input.APIKey, "\r\n\x00") {
-			jsonError(w, http.StatusBadRequest, "Unsupported service configuration or invalid API key")
+		input.Header = strings.ToLower(input.Header)
+		if input.installationServiceScope != installationScope(service) {
+			jsonError(w, http.StatusBadRequest, "Expected route does not match the operator-approved installation service")
+			return
+		}
+		if input.APIKey == "" || len(input.APIKey) > 16<<10 || strings.ContainsAny(input.APIKey, "\r\n\x00") {
+			jsonError(w, http.StatusBadRequest, "Invalid installation service API key")
 			return
 		}
 	}
-	result, err := s.configureInstallationService(r.Context(), host.ID, serviceID, write, service, input.APIKey)
+	result, err := s.configureInstallationService(r.Context(), host.ID, service, write, input.APIKey)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		jsonError(w, http.StatusNotFound, "Installation service is not configured")
@@ -180,7 +224,8 @@ func (s *Server) handleInstallationService(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (s *Server) configureInstallationService(ctx context.Context, hostID, serviceID string, write bool, service broker.Service, key string) (*installationServiceConfig, error) {
+func (s *Server) configureInstallationService(ctx context.Context, hostID string, service broker.Service, write bool, key string) (*installationServiceConfig, error) {
+	serviceID := service.Name
 	vaultName := installationServiceVault(serviceID)
 	vault, err := s.store.GetVault(ctx, vaultName)
 	if write && errors.Is(err, sql.ErrNoRows) {
@@ -227,7 +272,7 @@ func (s *Server) configureInstallationService(ctx context.Context, hostID, servi
 	if err := s.store.SetVaultSetting(ctx, vault.ID, settingUnmatchedHostPolicy, string(brokercore.PolicyDeny)); err != nil {
 		return nil, err
 	}
-	_, err = s.staticKeys.PutSet(ctx, vault.ID, service, map[string]string{inferenceCredentialKey: key}, currentService == nil, revision)
+	_, err = s.staticKeys.PutSet(ctx, vault.ID, service, map[string]string{installationServiceKey: key}, currentService == nil, revision)
 	if errors.Is(err, statickeys.ErrPrecondition) || errors.Is(err, statickeys.ErrConflict) {
 		return nil, errInstallationService
 	}
