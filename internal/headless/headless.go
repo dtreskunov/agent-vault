@@ -132,8 +132,11 @@ func Wrap(next http.Handler) http.Handler {
 			disabled = disabled || part == "auth" || part == "users" || part == "invites" || part == "email"
 		}
 		if !strings.HasPrefix(path, "/v1/managed-users") {
-			for _, part := range strings.Split(path, "/") {
-				disabled = disabled || part == "credentials" || part == "services" || part == "keys" || part == "key-sets" || part == "oauth-apps" || part == "accounts" || part == "mcp-oauth" || part == "proposals"
+			installationService := path == "/v1/installation/services/inference"
+			if !installationService {
+				for _, part := range strings.Split(path, "/") {
+					disabled = disabled || part == "credentials" || part == "services" || part == "keys" || part == "key-sets" || part == "oauth-apps" || part == "accounts" || part == "mcp-oauth" || part == "proposals"
+				}
 			}
 		}
 		if disabled {

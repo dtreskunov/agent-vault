@@ -224,6 +224,20 @@ func (p sharedCredentialProvider) Inject(ctx context.Context, vault, host string
 		return nil, fmt.Errorf("%w: personal libraries cannot proxy", brokercore.ErrServiceDisabled)
 	}
 	if gatewayconfig.Headless() {
+		if strings.HasPrefix(v.Name, "hosted-service-") {
+			serviceID := strings.TrimPrefix(v.Name, "hosted-service-")
+			_, service, err := p.s.installationServiceConfig(ctx, serviceID, v)
+			if err != nil {
+				return nil, err
+			}
+			if service == nil || port != 443 || service.Host != host || service.Path != path {
+				return nil, brokercore.ErrServiceNotFound
+			}
+			if err := p.s.installationServiceDenied(ctx, v.ID); err != nil {
+				return nil, err
+			}
+			return p.local.Inject(ctx, vault, host, port, path)
+		}
 		cfg, err := p.s.store.GetBrokerConfig(ctx, vault)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err

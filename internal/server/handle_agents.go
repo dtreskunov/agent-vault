@@ -21,7 +21,7 @@ var reservedVaultNames = map[string]struct{}{
 
 func isReservedVaultName(name string) bool {
 	_, ok := reservedVaultNames[name]
-	return ok
+	return ok || strings.HasPrefix(name, "hosted-service-")
 }
 
 // validVaultRole reports whether s is a recognized vault role.

@@ -86,6 +86,8 @@ func (s *Server) connectionSQL() (*sql.DB, store.Dialect) {
 }
 
 func (s *Server) registerManaged(mux *http.ServeMux, wrap func(http.HandlerFunc) http.HandlerFunc) {
+	mux.HandleFunc("GET "+installationServiceRoute, wrap(s.handleInstallationService))
+	mux.HandleFunc("PUT "+installationServiceRoute, wrap(s.handleInstallationService))
 	mux.HandleFunc("PUT /v1/managed-users", wrap(s.handleManagedReconcile))
 	mux.HandleFunc("POST /v1/managed-users/{user}/oauth/scopes", wrap(s.handleManagedScopeOptions))
 	mux.HandleFunc("GET /v1/managed-users/{user}/connections", wrap(s.handleConnectionsList))
@@ -172,6 +174,12 @@ func (s *Server) handleManagedReconcile(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	in := store.ManagedUserInput{InstallationID: request.InstallationID, Subject: request.Subject, DisplayName: request.DisplayName, Email: request.Email, Active: *request.Active, Role: request.Role, VaultGrants: *request.VaultGrants}
+	for _, grant := range in.VaultGrants {
+		if strings.HasPrefix(grant.Vault, "hosted-service-") {
+			jsonCodedError(w, 400, "invalid_managed_user", "Installation service vaults cannot have user grants")
+			return
+		}
+	}
 	db, ok := s.store.(interface {
 		ReconcileManagedUser(context.Context, store.ManagedUserInput) (*store.ManagedUserResult, error)
 	})

@@ -41,6 +41,18 @@ the token on the host, never in a container mount.
 
 ### Host-side REST administration
 
+In headless mode, the instance-owner `nanoclaw-host` agent can configure a
+reviewed installation service with `PUT /v1/installation/services/{service}`.
+The first supported service is `inference`; its body contains the allowlisted
+`provider` and `model`, plus `api_key` (write-only). The gateway derives the
+exact HTTPS destination from that service definition; callers cannot supply
+an endpoint. Setup and rotation cannot change the service's destination.
+`GET` returns only the provider, model, exact endpoint and dedicated
+`hosted-service-inference` vault after checking its exclusive host membership,
+static HTTPS service, and deny policies. Managed users cannot receive grants
+to any `hosted-service-*` vault. This API does not enable the standalone
+credential, service, or human-account routes.
+
 NanoClaw administers the headless gateway over REST, not the administrative
 CLI. `agent-vault vault create` and `agent-vault vault service` require a
 saved human login session; setting `AGENT_VAULT_TOKEN_FILE` does not make
