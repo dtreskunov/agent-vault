@@ -67,9 +67,10 @@ accompanied by the expected `endpoint` (host plus path), `header` and optional
 redirect a service. `GET` returns only the endpoint, header, prefix and
 `hosted-service-<service>` vault after checking the stored route, exclusive
 host membership and deny policies. The gateway does not interpret model or
-provider names. On restart, a removed approval disables access to the stored
-key. A changed route or header also denies access and does not move an
-existing key; provision a new service ID to intentionally change scope.
+provider names. Startup revalidates persisted installation vaults. Removing
+or changing an approval for a provisioned key blocks startup rather than
+moving the key to a new route. Do not remove the approval while that stored
+installation configuration still exists.
 Managed users cannot receive grants to these vaults. This API does not
 enable the standalone credential, service, or human-account routes.
 

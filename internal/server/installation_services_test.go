@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Infisical/agent-vault/internal/gatewayconfig"
+	"github.com/Infisical/agent-vault/internal/notify"
 )
 
 const serviceApprovals = `[
@@ -98,6 +100,10 @@ func TestInstallationServiceProvisioning(t *testing.T) {
 		t.Fatal("rotation failed", w.Code)
 	}
 	checkKey("synthetic-rotated")
+	if err := New("127.0.0.1:0", f.db, make([]byte, 32), notify.New(nil), true,
+		"http://127.0.0.1:14321", slog.New(slog.DiscardHandler)).PrepareGateway(ctx); err != nil {
+		t.Fatal("restart rejected a previously provisioned installation key", err)
+	}
 	if w := f.call("PUT", route, strings.Replace(body, endpoint, "other.example.test/v2/run", 1), ""); w.Code != http.StatusBadRequest {
 		t.Fatal("redirected existing credential", w.Code)
 	}
@@ -127,6 +133,10 @@ func TestInstallationServiceProvisioning(t *testing.T) {
 	}
 	if err := f.db.GrantVaultRole(ctx, f.user, "user", vault.ID, "proxy"); err != nil {
 		t.Fatal(err)
+	}
+	if err := New("127.0.0.1:0", f.db, make([]byte, 32), notify.New(nil), true,
+		"http://127.0.0.1:14321", slog.New(slog.DiscardHandler)).PrepareGateway(ctx); err == nil {
+		t.Fatal("restart accepted an installation vault with unexpected membership")
 	}
 	if w := f.call("GET", route, "", ""); w.Code != http.StatusConflict {
 		t.Fatal("unexpected grant not rejected", w.Code)
