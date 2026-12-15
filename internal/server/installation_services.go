@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/Infisical/agent-vault/internal/blindtunnel"
@@ -27,6 +28,30 @@ const installationServiceRoute = headless.InstallationServicePrefix + "{service}
 const installationServiceKey = "INSTALLATION_SERVICE_API_KEY"
 
 var errInstallationService = errors.New("installation service vault is not exclusive to the host or has unexpected configuration")
+var installationPathSegment = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)
+
+func validInstallationPath(pattern string) bool {
+	if strings.Contains(pattern, "%") || broker.ValidatePath(pattern) != nil {
+		return false
+	}
+	if !strings.Contains(pattern, "*") {
+		return true
+	}
+	return strings.Count(pattern, "*") == 1 && strings.Contains(pattern, "/*/")
+}
+
+func matchInstallationPath(pattern, requested string) bool {
+	prefix, suffix, template := strings.Cut(pattern, "*")
+	if !template {
+		return requested == pattern
+	}
+	rest, matched := strings.CutPrefix(requested, prefix)
+	if !matched {
+		return false
+	}
+	value, matched := strings.CutSuffix(rest, suffix)
+	return matched && installationPathSegment.MatchString(value)
+}
 
 type installationServiceScope struct {
 	Endpoint string `json:"endpoint"`
@@ -73,8 +98,7 @@ func loadInstallationServices() (map[string]broker.Service, error) {
 			cleanPath += "/"
 		}
 		if broker.ValidateSlug(entry.ID) != nil || strings.Contains(host, "*") || strings.TrimSpace(host) != host ||
-			broker.ValidateHost(host) != nil || entry.Path != cleanPath || strings.ContainsAny(entry.Path, "*%") ||
-			broker.ValidatePath(entry.Path) != nil ||
+			broker.ValidateHost(host) != nil || entry.Path != cleanPath || !validInstallationPath(entry.Path) ||
 			!httpguts.ValidHeaderFieldName(entry.Header) || !httpguts.ValidHeaderFieldValue(entry.Prefix) {
 			return nil, fmt.Errorf("%s contains an invalid service ID, exact HTTPS destination or authentication header", env)
 		}

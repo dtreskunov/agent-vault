@@ -206,3 +206,30 @@ func TestInstallationServiceInvalidApprovalBlocksStartup(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallationServicePathTemplateAcceptsOnlyOneSafeSegment(t *testing.T) {
+	t.Setenv("AGENT_VAULT_INSTALLATION_SERVICES", `[{"id":"speech","host":"api.example.test","path":"/speech/*/stream","header":"xi-api-key"}]`)
+	f := newManagedFixture(t)
+	ctx := context.Background()
+	const route = "/v1/installation/services/speech"
+	if w := f.call("PUT", route, `{"endpoint":"api.example.test/speech/*/stream","header":"xi-api-key","api_key":"synthetic-key"}`, ""); w.Code != http.StatusOK {
+		t.Fatal("could not provision operator-approved template", w.Code)
+	}
+	vault, err := f.db.GetVault(ctx, installationServiceVault("speech"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := f.s.CredentialProvider()
+	injected, err := provider.Inject(ctx, vault.ID, "api.example.test", 443, "/speech/Voice_12-x/stream")
+	if err != nil || injected == nil || injected.Headers["xi-api-key"] != "synthetic-key" {
+		t.Fatal("valid dynamic path did not receive authentication", err)
+	}
+	for _, path := range []string{
+		"/speech//stream", "/speech/a/b/stream", "/speech/%2f/stream",
+		"/speech/../stream", "/speech/a/stream/timing", "/speech/" + strings.Repeat("x", 81) + "/stream",
+	} {
+		if got, err := provider.Inject(ctx, vault.ID, "api.example.test", 443, path); got != nil || err == nil {
+			t.Fatal("unexpected route allowed", path)
+		}
+	}
+}

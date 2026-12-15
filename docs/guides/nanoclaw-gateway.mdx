@@ -46,7 +46,10 @@ In headless mode, the gateway operator approves installation services with
 startup. Keep it writable only by the gateway operator, outside NanoClaw
 runner mounts. Services are disabled if there is no list. Each ID has one exact
 hostname and path on HTTPS port 443, an authentication `header`, and an
-optional `prefix` such as `"Bearer "`. Example:
+optional `prefix` such as `"Bearer "`. A path may have one interior `*`
+segment, such as `/speech/*/stream`, matching one 1–80 character segment
+containing only ASCII letters, digits, underscores, and hyphens. Neither
+host wildcards nor unrestricted path globs are allowed. Example:
 
 ```json
 [

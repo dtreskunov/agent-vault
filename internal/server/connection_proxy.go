@@ -230,7 +230,7 @@ func (p sharedCredentialProvider) Inject(ctx context.Context, vault, host string
 			if err != nil {
 				return nil, err
 			}
-			if service == nil || port != 443 || service.Host != host || service.Path != path {
+			if service == nil || port != 443 || service.Host != host || !matchInstallationPath(service.Path, path) {
 				return nil, brokercore.ErrServiceNotFound
 			}
 			if err := p.s.installationServiceDenied(ctx, v.ID); err != nil {
