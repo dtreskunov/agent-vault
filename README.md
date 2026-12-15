@@ -71,6 +71,10 @@ are write-only for every role, including the host owner agent.
 Telemetry is off by default; build with `-tags notelemetry` to exclude it.
 NanoClaw can host OAuth callbacks while the gateway stays private; configure
 `AGENT_VAULT_OAUTH_REDIRECT_URL` and relay completion over the authenticated API.
+For shared platform credentials, set `AGENT_VAULT_INSTALLATION_SERVICES_FILE`
+to a non-secret JSON list of exact HTTPS routes and auth headers. Only the
+headless host agent can provision the corresponding keys; managed users
+cannot access these service vaults.
 Native non-login users map uniquely from `(installation_id, subject)` and own
 personal library vaults. [Static sets](docs/guides/static-keys.mdx),
 [MCP OAuth](docs/guides/mcp-oauth.mdx) and

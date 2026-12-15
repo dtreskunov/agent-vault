@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Infisical/agent-vault/internal/gatewayconfig"
 )
 
 const serviceApprovals = `[
@@ -15,7 +19,15 @@ const serviceApprovals = `[
 ]`
 
 func TestInstallationServiceProvisioning(t *testing.T) {
-	t.Setenv("AGENT_VAULT_INSTALLATION_SERVICES", serviceApprovals)
+	file := filepath.Join(t.TempDir(), "installation-services.json")
+	if err := os.WriteFile(file, []byte(serviceApprovals), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AGENT_VAULT_INSTALLATION_SERVICES", "")
+	t.Setenv("AGENT_VAULT_INSTALLATION_SERVICES_FILE", file)
+	if err := gatewayconfig.Load(""); err != nil {
+		t.Fatal(err)
+	}
 	f := newManagedFixture(t)
 	ctx := context.Background()
 	const host = "api.example.test"
