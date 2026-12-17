@@ -542,7 +542,8 @@ func (s *Server) handleVaultAgentRemove(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	if err := s.store.RevokeVaultAccess(ctx, agent.ID, ns.ID); err != nil {
+	if err := s.revokeVaultAccess(ctx, agent.ID, ns.ID); err != nil {
+		s.logger.Error("removing agent from vault", "err", err)
 		jsonError(w, http.StatusInternalServerError, "Failed to remove agent from vault")
 		return
 	}
@@ -551,6 +552,18 @@ func (s *Server) handleVaultAgentRemove(w http.ResponseWriter, r *http.Request) 
 	jsonOK(w, map[string]string{
 		"message": fmt.Sprintf("agent %q removed from vault %q", agentName, nsName),
 	})
+}
+
+func (s *Server) revokeVaultAccess(ctx context.Context, actor, vault string) error {
+	if err := s.store.RevokeVaultAccess(ctx, actor, vault); err != nil {
+		return err
+	}
+	if s.socketSessions != nil {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		return s.socketSessions.RevokeHost(ctx, vault, actor)
+	}
+	return nil
 }
 
 func (s *Server) handleVaultAgentSetRole(w http.ResponseWriter, r *http.Request) {

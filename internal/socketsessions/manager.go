@@ -190,14 +190,14 @@ func (m *Manager) create(w http.ResponseWriter, r *http.Request) {
 		fail(w, 403, "Personal libraries cannot bind group socket sessions")
 		return
 	}
-	if !m.authorize(w, r, actor, vault.ID) {
-		return
-	}
 	path := filepath.Join(dir, "egress.sock")
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		fail(w, 503, "Socket sessions are shutting down")
+		return
+	}
+	if !m.authorize(w, r, actor, vault.ID) {
 		return
 	}
 	for _, e := range m.items {
@@ -291,26 +291,38 @@ func (m *Manager) delete(w http.ResponseWriter, r *http.Request) {
 func (m *Manager) remove(e *entry) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return errors.Join(m.store.DeleteSession(ctx, e.token), stopEntry(ctx, e))
+	err := m.store.DeleteSession(ctx, e.token)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return errors.Join(err, stopEntry(ctx, e))
 }
 
-// RevokeVault removes persisted socket capabilities after native group deletion.
-// It never touches connection libraries or upstream OAuth state.
 func (m *Manager) RevokeVault(ctx context.Context, vault string) error {
+	return m.revoke(ctx, vault, "")
+}
+
+func (m *Manager) RevokeHost(ctx context.Context, vault, host string) error {
+	return m.revoke(ctx, vault, host)
+}
+
+func (m *Manager) revoke(ctx context.Context, vault, host string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var failures []error
+	changed := false
 	for id, e := range m.items {
-		if e.vaultID != vault {
+		if e.vaultID != vault || (host != "" && e.owner != host) {
 			continue
 		}
 		if err := m.remove(e); err != nil {
 			failures = append(failures, err)
 		}
 		delete(m.items, id)
+		changed = true
 	}
-	if err := m.persist(ctx); err != nil {
-		failures = append(failures, err)
+	if changed {
+		failures = append(failures, m.persist(ctx))
 	}
 	return errors.Join(failures...)
 }

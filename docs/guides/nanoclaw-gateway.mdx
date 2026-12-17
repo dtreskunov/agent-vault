@@ -244,8 +244,9 @@ forwarded upstream. That identity is proxy-only and internally non-expiring
 until deletion, so no seven-day renewal interruption occurs.
 
 DELETE revokes the token, unlinks the socket and closes active connections,
-including hijacked CONNECTs. Shutdown closes connections and unlinks sockets,
-but preserves their identities and bindings. On restart, the gateway rebinds
+including hijacked CONNECTs. Removing a host's vault membership also revokes
+all of that host's sockets for the vault. Shutdown closes connections and
+unlinks sockets, but preserves their identities and bindings. On restart, the gateway rebinds
 the same socket paths with mode 0666 and retains each ID, vault, label and
 creation time. Containers reconnect through their existing directory mount.
 API passthrough via `agent-vault.internal` is not enabled.

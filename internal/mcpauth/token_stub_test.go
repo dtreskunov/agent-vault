@@ -146,6 +146,36 @@ func TestTokenHostAndNonPlaceholderPassThrough(t *testing.T) {
 			t.Fatal("ordinary non-token request was changed at a known authority")
 		}
 	}
+	largeForm := "data=" + strings.Repeat("a", 64<<10)
+	for _, tc := range []struct {
+		body string
+		want int
+	}{
+		{largeForm, 0},
+		{"grant_type=refresh_token&refresh_token=av-refresh%3Ahandle&" + largeForm, http.StatusRequestEntityTooLarge},
+	} {
+		request, _ := http.NewRequest("POST", "https://oauth2.googleapis.com/unrelated-path", strings.NewReader(tc.body))
+		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		response, err := m.BindingTokenResponse(request.Context(), request, func(string) (*Account, error) {
+			t.Fatal("oversized request reached account resolution")
+			return nil, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.want == 0 {
+			replayed, err := io.ReadAll(request.Body)
+			request.Body.Close()
+			if response != nil || err != nil || string(replayed) != tc.body {
+				t.Fatal("ordinary large form was not preserved")
+			}
+		} else {
+			if response == nil || response.StatusCode != tc.want {
+				t.Fatalf("oversized placeholder request: got %v, want %d", response, tc.want)
+			}
+			response.Body.Close()
+		}
+	}
 }
 
 func TestGenericTokenAuthoritiesRejectWrongEndpointsAcrossRestartAndDeletion(t *testing.T) {
