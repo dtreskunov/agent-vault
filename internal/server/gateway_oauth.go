@@ -21,7 +21,7 @@ func (s *Server) registerMCPOAuth(mux *http.ServeMux, authed func(http.HandlerFu
 		GatewaySQL() (*sql.DB, store.Dialect)
 	}); ok {
 		db, d := access.GatewaySQL()
-		s.staticKeys = statickeys.New(db, d, s.encKey)
+		s.staticKeys = statickeys.New(db, d)
 		if config, err := oauthrelay.Configuration(s.baseURL); err == nil {
 			s.mcpOAuth = mcpauth.New(s.store, mcpauth.NewRepository(db, d, s.encKey), config, s.logger)
 		} else {

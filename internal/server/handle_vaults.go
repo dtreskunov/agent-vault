@@ -1058,7 +1058,8 @@ func (s *Server) handleVaultLeave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if err := s.store.RevokeVaultAccess(ctx, actor.ID, vault.ID); err != nil {
+	if err := s.revokeVaultAccess(ctx, actor.ID, vault.ID); err != nil {
+		s.logger.Error("leaving vault", "err", err)
 		jsonError(w, http.StatusInternalServerError, "Failed to leave vault")
 		return
 	}

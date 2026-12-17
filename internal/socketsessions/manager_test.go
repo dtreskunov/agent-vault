@@ -277,6 +277,29 @@ func TestAuthenticationAndSocketIsolation(t *testing.T) {
 	}
 }
 
+func TestSocketSessionsShareHostProxyLimit(t *testing.T) {
+	f := setup(t)
+	config := f.limits.Config()
+	config.Tiers[ratelimit.TierProxy].Burst = 1
+	config.Tiers[ratelimit.TierProxy].Rate = 0.001
+	f.limits.Reload(config)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+	for _, want := range []int{http.StatusNoContent, http.StatusTooManyRequests} {
+		item := f.create(t)
+		resp, err := socketClient(t, item.SocketPath, f.ca).Get(upstream.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("got %d, want %d", resp.StatusCode, want)
+		}
+	}
+}
+
 func socketClient(t testing.TB, path string, provider ca.Provider) *http.Client {
 	t.Helper()
 	roots := x509.NewCertPool()

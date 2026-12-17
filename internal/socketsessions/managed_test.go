@@ -2,10 +2,43 @@ package socketsessions
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net"
 	"os"
 	"testing"
+
+	"github.com/Infisical/agent-vault/internal/store"
 )
+
+func TestHostRevocationPreservesOtherHosts(t *testing.T) {
+	f := setup(t)
+	first := f.create(t)
+	entry := f.manager.items[first.ID]
+	ctx := context.Background()
+	_, token, err := f.db.CreateAgentWithGrantsAndToken(ctx, "other-host", "", "member",
+		[]store.AgentVaultGrantSpec{{VaultID: f.vault.ID, Role: "proxy"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.token = token.ID
+	second := f.create(t)
+	if err := f.db.RevokeVaultAccess(ctx, entry.owner, f.vault.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.manager.RevokeHost(ctx, f.vault.ID, entry.owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.db.GetSession(ctx, entry.token); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("host's scoped token was not revoked: %v", err)
+	}
+	if _, err := os.Lstat(first.SocketPath); !os.IsNotExist(err) {
+		t.Fatalf("host's socket was not removed: %v", err)
+	}
+	if _, err := os.Lstat(second.SocketPath); err != nil {
+		t.Fatalf("other host's socket was removed: %v", err)
+	}
+}
 
 func TestManagedGroupDeletionRevokesSocketCapabilities(t *testing.T) {
 	f := setup(t)

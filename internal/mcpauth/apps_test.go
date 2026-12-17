@@ -2,7 +2,6 @@ package mcpauth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Infisical/agent-vault/internal/broker"
 	"github.com/Infisical/agent-vault/internal/oauthrelay"
 )
 
@@ -81,15 +79,15 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	}
 	k1 := signIn(one)
 	k2 := signIn(two.ID)
-	info, err := m.GetApp(ctx, "", "github")
-	if err != nil || info.Accounts != 2 || *info.AccountsAllVaults != 2 {
+	info := findApp(t, m, "", "github")
+	if info.Accounts != 2 || *info.AccountsAllVaults != 2 {
 		t.Fatal("install usage count incorrect")
 	}
 	if _, err := m.PutApp(ctx, two.ID, "github", testAppInput("github", "override", &secret)); err != nil {
 		t.Fatal(err)
 	}
 	signIn(two.ID)
-	info, _ = m.GetApp(ctx, "", "github")
+	info = findApp(t, m, "", "github")
 	if info.Accounts != 1 {
 		t.Fatal("override did not replace app source")
 	}
@@ -128,14 +126,12 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	if err != nil || account.AppID != "google" {
 		t.Fatal("provider account not persisted")
 	}
-	cfg, _ := db.GetBrokerConfig(ctx, one)
-	var services []broker.Service
-	if err := json.Unmarshal([]byte(cfg.ServicesJSON), &services); err != nil {
+	services, err := account.services()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var gmail bool
 	for _, service := range services {
-		service.Host, service.Path, service.Port = broker.SplitInlineHost(service.Host, service.Path)
 		if service.Host == "gmail.googleapis.com" && service.Auth.Token == result.Key {
 			gmail = true
 		}
@@ -146,9 +142,24 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	if _, err := m.PutApp(ctx, "", "google", AppInput{ClientID: "google"}); err != nil {
 		t.Fatal("secret omitted on unchanged client rejected")
 	}
-	if err := m.Disconnect(ctx, one, result.Key); err != nil {
+	if err := m.DisconnectConnection(ctx, one, result.Key); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func findApp(t *testing.T, m *Manager, vault, id string) AppInfo {
+	t.Helper()
+	apps, err := m.ListApps(context.Background(), vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps {
+		if app.ID == id {
+			return app
+		}
+	}
+	t.Fatalf("app %q not found", id)
+	return AppInfo{}
 }
 
 func TestAppChangesInvalidatePendingSignIns(t *testing.T) {

@@ -74,15 +74,7 @@ func sameTokenEndpoint(a, b *url.URL) bool {
 	return err == nil && a.Scheme == b.Scheme && aa == bb && a.EscapedPath() == b.EscapedPath() && a.RawQuery == b.RawQuery
 }
 
-func (m *Manager) TokenResponse(ctx context.Context, vault string, r *http.Request) (*http.Response, error) {
-	return m.tokenResponse(ctx, r, func(key string) (*Account, error) { return m.repo.Account(ctx, vault, key) }, false)
-}
-
 func (m *Manager) BindingTokenResponse(ctx context.Context, r *http.Request, resolve func(string) (*Account, error)) (*http.Response, error) {
-	return m.tokenResponse(ctx, r, resolve, true)
-}
-
-func (m *Manager) tokenResponse(ctx context.Context, r *http.Request, resolve func(string) (*Account, error), strict bool) (*http.Response, error) {
 	port := 443
 	if r.URL.Port() != "" {
 		var err error
@@ -95,7 +87,8 @@ func (m *Manager) tokenResponse(ctx context.Context, r *http.Request, resolve fu
 	if err != nil {
 		return nil, err
 	}
-	if !intercept && (!strict || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")) {
+	formEncoded := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
+	if !intercept && !formEncoded {
 		return nil, nil
 	}
 	if r.Body == nil {
@@ -109,28 +102,26 @@ func (m *Manager) tokenResponse(ctx context.Context, r *http.Request, resolve fu
 		io.Reader
 		io.Closer
 	}{io.MultiReader(bytes.NewReader(data), r.Body), r.Body}
-	formEncoded := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
-	if len(data) > 64<<10 && formEncoded && (intercept || bytes.Contains(data, []byte(RefreshPlaceholderPrefix))) {
-		return stubError(413, "invalid_request", "Token request exceeds 64 KiB"), nil
-	}
-	if !formEncoded && !bytes.Contains(data, []byte(RefreshPlaceholderPrefix)) {
+	hasMarker := bytes.Contains(data, []byte(RefreshPlaceholderPrefix))
+	if !formEncoded && !hasMarker {
 		return nil, nil
 	}
 	form, err := url.ParseQuery(string(data))
-	if err != nil {
-		if bytes.Contains(data, []byte(RefreshPlaceholderPrefix)) {
-			return stubError(400, "invalid_request", "Malformed token request"), nil
-		}
-		return nil, nil
-	}
 	refresh := form.Get("refresh_token")
-	if !strings.HasPrefix(refresh, RefreshPlaceholderPrefix) {
-		if strings.Contains(string(data), RefreshPlaceholderPrefix) {
-			return stubError(400, "invalid_request", "Placeholder refresh must use the form-encoded refresh_token field"), nil
-		}
+	hasPlaceholder := strings.HasPrefix(refresh, RefreshPlaceholderPrefix)
+	if !hasMarker && !hasPlaceholder {
 		return nil, nil
 	}
-	if r.URL.Scheme != "https" || r.Method != "POST" || form.Get("grant_type") != "refresh_token" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded") {
+	if len(data) > 64<<10 && formEncoded {
+		return stubError(413, "invalid_request", "Token request exceeds 64 KiB"), nil
+	}
+	if err != nil {
+		return stubError(400, "invalid_request", "Malformed token request"), nil
+	}
+	if !hasPlaceholder {
+		return stubError(400, "invalid_request", "Placeholder refresh must use the form-encoded refresh_token field"), nil
+	}
+	if r.URL.Scheme != "https" || r.Method != "POST" || form.Get("grant_type") != "refresh_token" || !formEncoded {
 		return stubError(400, "invalid_request", "Placeholder refreshes require HTTPS and a form-encoded refresh_token grant"), nil
 	}
 	key := strings.TrimPrefix(refresh, RefreshPlaceholderPrefix)

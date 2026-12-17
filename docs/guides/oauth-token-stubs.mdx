@@ -61,7 +61,7 @@ authorities do not acquire a valid synthetic refresh response.
 The synthetic endpoint does **not** contact the provider, even to refresh.
 Actual token refresh happens only when a subsequent API call resolves the
 real account credential for injection. Real values never appear in the
-synthetic response. Token requests are limited to 64 KiB, responses are
+synthetic response. Placeholder refresh requests are limited to 64 KiB, responses are
 `Cache-Control: no-store`, and request logging records only normal metadata.
 
 Ordinary refresh requests without the placeholder prefix retain their

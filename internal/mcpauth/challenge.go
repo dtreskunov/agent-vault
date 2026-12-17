@@ -1,9 +1,6 @@
 package mcpauth
 
 import (
-	"context"
-	"database/sql"
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -11,27 +8,6 @@ import (
 
 	"github.com/Infisical/agent-vault/internal/mcpauth/oauthex"
 )
-
-func (m *Manager) FilterChallenge(ctx context.Context, vault string, keys []string, headers http.Header) error {
-	managed := false
-	for _, key := range keys {
-		if !strings.HasPrefix(key, "MCP_") {
-			continue
-		}
-		_, err := m.repo.Account(ctx, vault, key)
-		if err == nil {
-			managed = true
-			break
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-	}
-	if !managed {
-		return nil
-	}
-	return m.FilterManagedChallenge(headers)
-}
 
 func (m *Manager) FilterManagedChallenge(headers http.Header) error {
 	challenges, err := oauthex.ParseWWWAuthenticate(headers.Values("WWW-Authenticate"))

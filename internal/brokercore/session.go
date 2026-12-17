@@ -32,21 +32,18 @@ type ProxyScope struct {
 type proxyActorContextKey struct{}
 
 func WithProxyActor(ctx context.Context, scope *ProxyScope) context.Context {
-	id := scope.TransportActorID
-	if id == "" {
-		id = scope.ActorID()
-	}
-	return context.WithValue(ctx, proxyActorContextKey{}, id)
+	return context.WithValue(ctx, proxyActorContextKey{}, scope.ActorID())
 }
 func ProxyActor(ctx context.Context) string {
 	id, _ := ctx.Value(proxyActorContextKey{}).(string)
 	return id
 }
 
-// ActorID returns the non-empty principal ID — UserID for user
-// sessions, AgentID for agent tokens. Used as the actor dimension in
-// per-scope rate-limit keys.
+// ActorID identifies the principal for auditing and per-scope rate limits.
 func (s *ProxyScope) ActorID() string {
+	if s.TransportActorID != "" {
+		return s.TransportActorID
+	}
 	if s.UserID != "" {
 		return s.UserID
 	}
