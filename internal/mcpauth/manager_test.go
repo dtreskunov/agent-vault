@@ -301,7 +301,7 @@ func TestRegistrationWire(t *testing.T) {
 	}
 }
 
-func TestVaultRegistrationIsolationCleanupAndServiceBounds(t *testing.T) {
+func TestRegistrationIsolationCleanupAndServiceBounds(t *testing.T) {
 	m, db, first := testManager(t)
 	a := newAuthority(t, m)
 	second, err := db.CreateVault(context.Background(), "second-group")
@@ -313,11 +313,13 @@ func TestVaultRegistrationIsolationCleanupAndServiceBounds(t *testing.T) {
 	if id1 == id2 || a.registrations != 2 {
 		t.Fatal("vaults shared an OAuth registration")
 	}
-	cfg, _ := db.GetBrokerConfig(context.Background(), first)
-	var services []broker.Service
-	json.Unmarshal([]byte(cfg.ServicesJSON), &services)
-	for i := range services {
-		services[i].Host, services[i].Path, services[i].Port = broker.SplitInlineHost(services[i].Host, services[i].Path)
+	account, err := m.repo.Account(context.Background(), first, one.Key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	services, err := account.services()
+	if err != nil {
+		t.Fatal(err)
 	}
 	u, _ := url.Parse(a.server.URL)
 	for _, path := range []string{"/mcp", "/mcp/events"} {
@@ -328,7 +330,7 @@ func TestVaultRegistrationIsolationCleanupAndServiceBounds(t *testing.T) {
 	if service, _ := broker.MatchService(u.Hostname(), mustPort(t, u), "/mcp-other", services); service != nil {
 		t.Fatal("MCP service leaks to sibling paths")
 	}
-	if err := m.Disconnect(context.Background(), first, one.Key); err != nil {
+	if err := m.DisconnectConnection(context.Background(), first, one.Key); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.repo.Account(context.Background(), first, one.Key); err != sql.ErrNoRows {
@@ -340,7 +342,7 @@ func TestVaultRegistrationIsolationCleanupAndServiceBounds(t *testing.T) {
 	if a.deletions != 1 || a.revocations != 2 {
 		t.Fatal("disconnect did not perform remote cleanup")
 	}
-	if err := m.CleanupVault(context.Background(), second.ID); err != nil {
+	if err := m.DisconnectConnection(context.Background(), second.ID, two.Key); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.DeleteVault(context.Background(), "second-group"); err != nil {
@@ -436,12 +438,12 @@ func TestIssuerReplayExpiryAndAtomicRollback(t *testing.T) {
 	}
 	start, _ := m.Start(context.Background(), vault, a.server.URL+"/mcp")
 	code, _ := a.code(t, start)
-	if _, err := db.SetBrokerConfig(context.Background(), vault, "{"); err != nil {
+	if _, err := m.repo.db.Exec(`CREATE TRIGGER fail_token_authority BEFORE INSERT ON gateway_oauth_token_authorities BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := m.Complete(context.Background(), oauthrelay.Input{State: start.State, Code: code, Issuer: a.server.URL}, func(string) error { return nil })
 	if err == nil {
-		t.Fatal("invalid service snapshot did not fail completion")
+		t.Fatal("token authority write failure did not fail completion")
 	}
 	if _, err := db.GetCredential(context.Background(), vault, accountKey(a.server.URL+"/mcp")); err != sql.ErrNoRows {
 		t.Fatal("failed atomic update left a credential")
@@ -449,7 +451,7 @@ func TestIssuerReplayExpiryAndAtomicRollback(t *testing.T) {
 	if items, _ := m.List(context.Background(), vault); len(items) != 0 {
 		t.Fatal("failed atomic update left an account")
 	}
-	if _, err := db.SetBrokerConfig(context.Background(), vault, "[]"); err != nil {
+	if _, err := m.repo.db.Exec(`DROP TRIGGER fail_token_authority`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := m.Complete(context.Background(), oauthrelay.Input{State: start.State, Code: code, Issuer: a.server.URL}, func(string) error { return nil }); err == nil {
@@ -513,9 +515,9 @@ func TestConfiguredAppPreferenceAndUnsupportedIssuer(t *testing.T) {
 func TestChallengeFilteringAndEncryptedStorage(t *testing.T) {
 	m, _, vault := testManager(t)
 	a := newAuthority(t, m)
-	account, _ := connect(t, m, vault, a)
+	connect(t, m, vault, a)
 	headers := http.Header{"Www-Authenticate": {`Bearer error="invalid_token", resource_metadata="https://example.com/meta", scope="read"`}}
-	if err := m.FilterChallenge(context.Background(), vault, []string{account.Key}, headers); err != nil {
+	if err := m.FilterManagedChallenge(headers); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(headers.Get("WWW-Authenticate"), "resource_metadata") || !strings.Contains(headers.Get("WWW-Authenticate"), "invalid_token") {
@@ -555,16 +557,6 @@ func TestClientNameRegistrationReuseAndRename(t *testing.T) {
 	}
 	if a.registrations != 2 || a.names[1] != "Renamed" || a.deletions != 0 {
 		t.Fatalf("rename: registrations=%d names=%v deletions=%d", a.registrations, a.names, a.deletions)
-	}
-	// With nothing using it any more, a replaced client is deleted upstream.
-	if _, err := m.repo.db.Exec(`DELETE FROM gateway_oauth_records WHERE kind='state'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.StartNamed(ctx, vault, resource, "Third"); err != nil {
-		t.Fatal(err)
-	}
-	if a.registrations != 3 || a.deletions != 1 {
-		t.Fatalf("retire: registrations=%d deletions=%d", a.registrations, a.deletions)
 	}
 }
 

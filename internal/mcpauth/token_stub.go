@@ -74,15 +74,7 @@ func sameTokenEndpoint(a, b *url.URL) bool {
 	return err == nil && a.Scheme == b.Scheme && aa == bb && a.EscapedPath() == b.EscapedPath() && a.RawQuery == b.RawQuery
 }
 
-func (m *Manager) TokenResponse(ctx context.Context, vault string, r *http.Request) (*http.Response, error) {
-	return m.tokenResponse(ctx, r, func(key string) (*Account, error) { return m.repo.Account(ctx, vault, key) }, false)
-}
-
 func (m *Manager) BindingTokenResponse(ctx context.Context, r *http.Request, resolve func(string) (*Account, error)) (*http.Response, error) {
-	return m.tokenResponse(ctx, r, resolve, true)
-}
-
-func (m *Manager) tokenResponse(ctx context.Context, r *http.Request, resolve func(string) (*Account, error), strict bool) (*http.Response, error) {
 	port := 443
 	if r.URL.Port() != "" {
 		var err error
@@ -96,7 +88,7 @@ func (m *Manager) tokenResponse(ctx context.Context, r *http.Request, resolve fu
 		return nil, err
 	}
 	formEncoded := strings.HasPrefix(r.Header.Get("Content-Type"), "application/x-www-form-urlencoded")
-	if !intercept && (!strict || !formEncoded) {
+	if !intercept && !formEncoded {
 		return nil, nil
 	}
 	if r.Body == nil {

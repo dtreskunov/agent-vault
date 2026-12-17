@@ -5,14 +5,8 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"reflect"
-	"strconv"
-	"strings"
-	"time"
 
-	"github.com/Infisical/agent-vault/internal/broker"
 	"github.com/Infisical/agent-vault/internal/crypto"
 	"github.com/Infisical/agent-vault/internal/store"
 )
@@ -181,147 +175,16 @@ func (r *Repository) writeAccount(ctx context.Context, tx *sql.Tx, vault string,
 	if affected != 1 {
 		return failure("credential_conflict", "MCP credential key was assigned to another credential while sign-in was pending")
 	}
-	if connect {
-		var managed int
-		if err := tx.QueryRowContext(ctx, r.dialect.Rebind(`SELECT COUNT(*) FROM connections WHERE id=? AND library_vault_id=?`), a.Key, vault).Scan(&managed); err != nil {
-			return err
-		}
-		if managed == 0 {
-			if err := r.updateServices(ctx, tx, vault, a, false); err != nil {
-				return err
-			}
-		}
-	}
 	return r.rememberTokenAuthority(ctx, tx, a.Metadata.TokenEndpoint)
 }
 
-func (r *Repository) services(ctx context.Context, tx *sql.Tx, vault string) ([]broker.Service, error) {
-	var raw string
-	err := tx.QueryRowContext(ctx, r.dialect.Rebind(`SELECT services_json FROM broker_configs WHERE vault_id=?`), vault).Scan(&raw)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	services := make([]broker.Service, 0)
-	if raw != "" {
-		if err := json.Unmarshal([]byte(raw), &services); err != nil {
-			return nil, err
-		}
-	}
-	for i := range services {
-		services[i].Host, services[i].Path, services[i].Port = broker.SplitInlineHost(services[i].Host, services[i].Path)
-	}
-	return services, nil
-}
-
-func generatedName(a Account, name string) bool {
-	prefix := servicePrefix(a)
-	if accountType(a) == "mcp_oauth" {
-		return name == prefix || name == prefix+"-children"
-	}
-	if !strings.HasPrefix(name, prefix) {
-		return false
-	}
-	suffix := strings.TrimPrefix(name, prefix)
-	if len(suffix) == 1 && suffix[0] >= 'a' && suffix[0] <= 'z' {
-		return true
-	}
-	index, err := strconv.Atoi(suffix)
-	return err == nil && index >= 0 && strconv.Itoa(index) == suffix
-}
-
-func accountOwns(a Account, service broker.Service) (bool, error) {
-	if !generatedName(a, service.Name) {
-		return false, nil
-	}
-	if !reflect.DeepEqual(service.Auth, broker.Auth{Type: "bearer", Token: a.Key}) || len(service.Substitutions) != 0 {
-		return false, failure("service_conflict", "Generated OAuth service name is owned by a different credential or configuration")
-	}
-	return true, nil
-}
-
-func (r *Repository) updateServices(ctx context.Context, tx *sql.Tx, vault string, account *Account, remove bool) error {
-	services, err := r.services(ctx, tx, vault)
-	if err != nil {
-		return err
-	}
-	kept := services[:0]
-	var enabled *bool
-	sawOwned := false
-	for _, service := range services {
-		owned, err := accountOwns(*account, service)
-		if err != nil {
-			return err
-		}
-		if !owned {
-			kept = append(kept, service)
-		} else if !remove {
-			if sawOwned && (enabled == nil || *enabled) != service.IsEnabled() {
-				return failure("service_conflict", "Generated OAuth services have inconsistent enabled states")
-			}
-			enabled, sawOwned = service.Enabled, true
-		}
-	}
-	if !remove {
-		added, err := account.services()
-		if err != nil {
-			return err
-		}
-		for i := range added {
-			added[i].Enabled = enabled
-			candidate := added[i]
-			for _, existing := range kept {
-				if broker.HostsOverlap(existing, candidate) && (candidate.HTTPSOnly || existing.HTTPSOnly ||
-					(existing.Path == candidate.Path && broker.PortVal(existing.Port) == broker.PortVal(candidate.Port))) {
-					return failure("service_conflict", "An existing service or account already owns this OAuth destination")
-				}
-			}
-		}
-		kept = append(kept, added...)
-	}
-	if err := broker.Validate(&broker.Config{Vault: vault, Services: kept}); err != nil {
-		return fmt.Errorf("invalid MCP service configuration: %w", err)
-	}
-	data, err := json.Marshal(kept)
-	if err != nil {
-		return err
-	}
-	now := r.dialect.FormatTime(time.Now())
-	_, err = tx.ExecContext(ctx, r.dialect.Rebind(`INSERT INTO broker_configs
-		(id,vault_id,services_json,created_at,updated_at) VALUES (?,?,?,?,?)
-		ON CONFLICT(vault_id) DO UPDATE SET services_json=excluded.services_json,updated_at=excluded.updated_at`),
-		rand.Text(), vault, string(data), now, now)
-	return err
-}
-
-func (r *Repository) removeAccount(ctx context.Context, vault string, a *Account, removeClient bool) error {
-	tx, err := r.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if err := r.deleteAccount(ctx, tx, vault, a, removeClient); err != nil {
-		return err
-	}
-	return tx.Commit()
-}
-
-func (r *Repository) deleteAccount(ctx context.Context, tx *sql.Tx, vault string, a *Account, removeClient bool) error {
-	if err := r.updateServices(ctx, tx, vault, a, true); err != nil {
-		return err
-	}
+func (r *Repository) deleteAccount(ctx context.Context, tx *sql.Tx, vault string, key string) error {
 	for _, query := range []string{
 		`DELETE FROM credentials WHERE vault_id=? AND key=? AND type IN ('mcp_oauth','oauth_app')`,
 		`DELETE FROM gateway_oauth_records WHERE vault_id=? AND kind='account' AND record_key=?`,
 		`DELETE FROM gateway_oauth_records WHERE vault_id=? AND kind='state' AND account_key=?`,
 	} {
-		if _, err := tx.ExecContext(ctx, r.dialect.Rebind(query), vault, a.Key); err != nil {
-			return err
-		}
-	}
-	if removeClient {
-		if _, err := tx.ExecContext(ctx, r.dialect.Rebind(
-			`DELETE FROM gateway_oauth_records WHERE vault_id=? AND kind='client' AND record_key=?`),
-			vault, digest(a.Issuer)); err != nil {
+		if _, err := tx.ExecContext(ctx, r.dialect.Rebind(query), vault, key); err != nil {
 			return err
 		}
 	}

@@ -395,7 +395,7 @@ func (m *Manager) changeApp(ctx context.Context, vault, id string, old, next *Cl
 					return err
 				}
 			} else {
-				if err := m.repo.deleteAccount(ctx, tx, a.vault, &a.value, false); err != nil {
+				if err := m.repo.deleteAccount(ctx, tx, a.vault, a.value.Key); err != nil {
 					return err
 				}
 			}

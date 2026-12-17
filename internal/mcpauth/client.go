@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"slices"
-	"time"
 
 	"github.com/Infisical/agent-vault/internal/mcpauth/oauthex"
 )
@@ -86,33 +85,7 @@ func (m *Manager) registeredClient(ctx context.Context, vault string, discovery 
 	if err := m.repo.put(ctx, m.repo.db, vault, "client", clientRecordKey(ctx, client.Issuer), &client, 0); err != nil {
 		return nil, err
 	}
-	if hasStored && !force && stored.ID != client.ID {
-		if _, managed := ctx.Value(managedFlowKey{}).(managedFlowIdentity); !managed {
-			m.retireClient(ctx, vault, stored)
-		}
-	}
 	return &client, nil
-}
-
-// retireClient deletes a replaced registration (RFC 7592, best effort) unless
-// an account or a pending sign-in in the vault still uses its issuer's client.
-func (m *Manager) retireClient(ctx context.Context, vault string, old Client) {
-	accounts, err := m.repo.Accounts(ctx, vault)
-	if err != nil {
-		m.logger.Warn("MCP client retirement skipped", "err", err)
-		return
-	}
-	for _, account := range accounts {
-		if account.Client.ID == old.ID {
-			return
-		}
-	}
-	if pending, err := m.pendingIssuer(ctx, vault, "", old.Issuer); err != nil || pending {
-		return
-	}
-	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	m.deleteClient(cleanupCtx, old)
 }
 
 func (m *Manager) app(ctx context.Context, vault, issuer string) (*Client, error) {

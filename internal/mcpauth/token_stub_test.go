@@ -22,6 +22,14 @@ import (
 	"github.com/Infisical/agent-vault/internal/store"
 )
 
+func tokenResponseForVault(m *Manager) func(context.Context, string, *http.Request) (*http.Response, error) {
+	return func(ctx context.Context, vault string, r *http.Request) (*http.Response, error) {
+		return m.BindingTokenResponse(ctx, r, func(key string) (*Account, error) {
+			return m.repo.Account(ctx, vault, key)
+		})
+	}
+}
+
 func TestSyntheticRefreshThroughProxyNeverContactsProvider(t *testing.T) {
 	m, db, vault := testManager(t)
 	remote := &providerTransport{t: t}
@@ -47,7 +55,7 @@ func TestSyntheticRefreshThroughProxyNeverContactsProvider(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := mitm.New("127.0.0.1:0", mitm.Options{CA: provider, Sessions: brokercore.NewStoreSessionResolver(db), BoundToken: scope.ID,
-		Logger: slog.New(slog.DiscardHandler), LocalResponse: m.TokenResponse,
+		Logger: slog.New(slog.DiscardHandler), LocalResponse: tokenResponseForVault(m),
 		ConnectPolicy: func(context.Context, string, string, int) (blindtunnel.Mode, error) { return blindtunnel.MITM, nil }})
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -99,7 +107,7 @@ func TestSyntheticRefreshThroughProxyNeverContactsProvider(t *testing.T) {
 		"grant_type": {"refresh_token"}, "refresh_token": {RefreshPlaceholderPrefix + connected.Key},
 	}.Encode()))
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := m.TokenResponse(context.Background(), other.ID, request)
+	response, err := tokenResponseForVault(m)(context.Background(), other.ID, request)
 	if err != nil || response.StatusCode != 400 {
 		t.Fatal("cross-vault placeholder accepted")
 	}
@@ -107,7 +115,7 @@ func TestSyntheticRefreshThroughProxyNeverContactsProvider(t *testing.T) {
 	if remote.exchanges != 1 || remote.refreshes != 0 {
 		t.Fatal("synthetic refresh contacted upstream")
 	}
-	if err := m.Disconnect(context.Background(), vault, connected.Key); err != nil {
+	if err := m.DisconnectConnection(context.Background(), vault, connected.Key); err != nil {
 		t.Fatal(err)
 	}
 	refresh(connected.Key, 400)
@@ -131,7 +139,7 @@ func TestTokenHostAndNonPlaceholderPassThrough(t *testing.T) {
 	form := "grant_type=refresh_token&refresh_token=ordinary-token"
 	r, _ := http.NewRequest("POST", "https://oauth2.googleapis.com/token", strings.NewReader(form))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	response, err := m.TokenResponse(context.Background(), vault, r)
+	response, err := tokenResponseForVault(m)(context.Background(), vault, r)
 	body, _ := io.ReadAll(r.Body)
 	if err != nil || response != nil || string(body) != form {
 		t.Fatal("ordinary refresh was not preserved")
@@ -139,7 +147,7 @@ func TestTokenHostAndNonPlaceholderPassThrough(t *testing.T) {
 	for _, body := range []string{`{"ordinary":"%not-form-encoded"}`, strings.Repeat("ordinary-json-body", 10000)} {
 		request, _ := http.NewRequest("POST", "https://oauth2.googleapis.com/unrelated-path", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
-		response, err := m.TokenResponse(context.Background(), vault, request)
+		response, err := tokenResponseForVault(m)(context.Background(), vault, request)
 		replayed, readErr := io.ReadAll(request.Body)
 		request.Body.Close()
 		if err != nil || readErr != nil || response != nil || string(replayed) != body {
@@ -211,7 +219,7 @@ func TestGenericTokenAuthoritiesRejectWrongEndpointsAcrossRestartAndDeletion(t *
 			t.Fatal(err)
 		}
 		request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		response, err := manager.TokenResponse(ctx, vault, request)
+		response, err := tokenResponseForVault(manager)(ctx, vault, request)
 		if err != nil || response == nil {
 			t.Fatal("known token authority failed to intercept", err)
 		}

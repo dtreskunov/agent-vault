@@ -61,7 +61,7 @@ func TestConfiguredTokenHeadersLifecycle(t *testing.T) {
 	if _, err := m.Credential(ctx, vault, result.Key); err != nil {
 		t.Fatal("active account did not receive rotated token headers", err)
 	}
-	if err := m.Disconnect(ctx, vault, result.Key); err != nil {
+	if err := m.DisconnectConnection(ctx, vault, result.Key); err != nil {
 		t.Fatal(err)
 	}
 	if a.exchanges != 1 || a.refreshes != 2 || a.revocations != 2 || a.registrations != 0 {

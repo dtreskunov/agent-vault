@@ -2,7 +2,6 @@ package mcpauth
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Infisical/agent-vault/internal/broker"
 	"github.com/Infisical/agent-vault/internal/oauthrelay"
 )
 
@@ -128,14 +126,12 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	if err != nil || account.AppID != "google" {
 		t.Fatal("provider account not persisted")
 	}
-	cfg, _ := db.GetBrokerConfig(ctx, one)
-	var services []broker.Service
-	if err := json.Unmarshal([]byte(cfg.ServicesJSON), &services); err != nil {
+	services, err := account.services()
+	if err != nil {
 		t.Fatal(err)
 	}
 	var gmail bool
 	for _, service := range services {
-		service.Host, service.Path, service.Port = broker.SplitInlineHost(service.Host, service.Path)
 		if service.Host == "gmail.googleapis.com" && service.Auth.Token == result.Key {
 			gmail = true
 		}
@@ -146,7 +142,7 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	if _, err := m.PutApp(ctx, "", "google", AppInput{ClientID: "google"}); err != nil {
 		t.Fatal("secret omitted on unchanged client rejected")
 	}
-	if err := m.Disconnect(ctx, one, result.Key); err != nil {
+	if err := m.DisconnectConnection(ctx, one, result.Key); err != nil {
 		t.Fatal(err)
 	}
 }
