@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Infisical/agent-vault/internal/broker"
 	"github.com/Infisical/agent-vault/internal/brokercore"
 	"github.com/Infisical/agent-vault/internal/gatewaytest"
 	"github.com/Infisical/agent-vault/internal/mcpauth"
@@ -106,6 +107,16 @@ func TestOAuthAccountIdentityThroughScopedProxy(t *testing.T) {
 	result, err := manager.Complete(ctx, oauthrelay.Input{State: start.State, Code: "fixture-code"}, nil)
 	if err != nil || result.Status != "connected" {
 		t.Fatal("generic API account did not connect", err)
+	}
+	services, err := json.Marshal([]broker.Service{{
+		Name: "api", Host: hosts[0], HTTPSOnly: true,
+		Auth: broker.Auth{Type: "bearer", Token: result.Key},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SetBrokerConfig(ctx, vault.ID, string(services)); err != nil {
+		t.Fatal(err)
 	}
 	session, err := db.CreateScopedSession(ctx, store.CreateScopedSessionParams{VaultID: vault.ID, VaultRole: "proxy"})
 	if err != nil {
