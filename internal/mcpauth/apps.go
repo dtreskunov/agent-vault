@@ -229,22 +229,6 @@ func (m *Manager) ListApps(ctx context.Context, vault string) ([]AppInfo, error)
 	return items, nil
 }
 
-func (m *Manager) GetApp(ctx context.Context, vault, id string) (*AppInfo, error) {
-	if err := appIDValid(id); err != nil {
-		return nil, err
-	}
-	unlock, err := m.LockApps(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer unlock()
-	client, err := m.effectiveApp(ctx, vault, id)
-	if err != nil {
-		return nil, err
-	}
-	return m.appInfo(ctx, vault, *client)
-}
-
 type appAccount struct {
 	vault string
 	value Account

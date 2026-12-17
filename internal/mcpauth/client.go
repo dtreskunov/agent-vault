@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/Infisical/agent-vault/internal/mcpauth/oauthex"
 )
@@ -85,7 +86,31 @@ func (m *Manager) registeredClient(ctx context.Context, vault string, discovery 
 	if err := m.repo.put(ctx, m.repo.db, vault, "client", clientRecordKey(ctx, client.Issuer), &client, 0); err != nil {
 		return nil, err
 	}
+	if hasStored && !force && stored.ID != client.ID {
+		if _, managed := ctx.Value(managedFlowKey{}).(managedFlowIdentity); !managed {
+			m.retireClient(ctx, vault, stored)
+		}
+	}
 	return &client, nil
+}
+
+func (m *Manager) retireClient(ctx context.Context, vault string, old Client) {
+	accounts, err := m.repo.Accounts(ctx, vault)
+	if err != nil {
+		m.logger.Warn("MCP client retirement skipped", "err", err)
+		return
+	}
+	for _, account := range accounts {
+		if account.Client.ID == old.ID {
+			return
+		}
+	}
+	if pending, err := m.pendingIssuer(ctx, vault, "", old.Issuer); err != nil || pending {
+		return
+	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m.deleteClient(cleanupCtx, old)
 }
 
 func (m *Manager) app(ctx context.Context, vault, issuer string) (*Client, error) {
@@ -108,27 +133,16 @@ func (m *Manager) app(ctx context.Context, vault, issuer string) (*Client, error
 	return selected, nil
 }
 
-// StoreApp retains the initial setup helper for programmatic callers.
-// An empty vault selects the instance app; this is not exposed to socket sessions.
-func (m *Manager) StoreApp(ctx context.Context, vault string, client Client) error {
-	id := client.AppID
-	if id == "" {
-		id = "app-" + digest(client.Issuer)[:16]
-	}
-	_, err := m.PutApp(ctx, vault, id, AppInput{ClientID: client.ID, ClientSecret: &client.Secret, Issuer: &client.Issuer})
-	return err
-}
-
-func (m *Manager) chooseClient(ctx context.Context, vault string, discovery *Discovery, register bool, name string, appID ...string) (*Client, error) {
+func (m *Manager) chooseClient(ctx context.Context, vault string, discovery *Discovery, register bool, name, appID string) (*Client, error) {
 	identity, _ := ctx.Value(managedFlowKey{}).(managedFlowIdentity)
 	if identity.FreshRegistration && discovery.Server.RegistrationEndpoint == "" {
 		return nil, failure("registration_unavailable", "This service does not support dynamic client registration")
 	}
-	if len(appID) != 0 && appID[0] != "" {
-		if err := appIDValid(appID[0]); err != nil {
+	if appID != "" {
+		if err := appIDValid(appID); err != nil {
 			return nil, err
 		}
-		client, err := m.effectiveApp(ctx, vault, appID[0])
+		client, err := m.effectiveApp(ctx, vault, appID)
 		if err != nil {
 			return nil, err
 		}

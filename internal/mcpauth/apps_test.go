@@ -79,15 +79,15 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	}
 	k1 := signIn(one)
 	k2 := signIn(two.ID)
-	info, err := m.GetApp(ctx, "", "github")
-	if err != nil || info.Accounts != 2 || *info.AccountsAllVaults != 2 {
+	info := findApp(t, m, "", "github")
+	if info.Accounts != 2 || *info.AccountsAllVaults != 2 {
 		t.Fatal("install usage count incorrect")
 	}
 	if _, err := m.PutApp(ctx, two.ID, "github", testAppInput("github", "override", &secret)); err != nil {
 		t.Fatal(err)
 	}
 	signIn(two.ID)
-	info, _ = m.GetApp(ctx, "", "github")
+	info = findApp(t, m, "", "github")
 	if info.Accounts != 1 {
 		t.Fatal("override did not replace app source")
 	}
@@ -145,6 +145,21 @@ func TestAppIsolationAndProviderServices(t *testing.T) {
 	if err := m.DisconnectConnection(ctx, one, result.Key); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func findApp(t *testing.T, m *Manager, vault, id string) AppInfo {
+	t.Helper()
+	apps, err := m.ListApps(context.Background(), vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps {
+		if app.ID == id {
+			return app
+		}
+	}
+	t.Fatalf("app %q not found", id)
+	return AppInfo{}
 }
 
 func TestAppChangesInvalidatePendingSignIns(t *testing.T) {

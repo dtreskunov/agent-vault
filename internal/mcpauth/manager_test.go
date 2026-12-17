@@ -44,6 +44,20 @@ type authority struct {
 	tokenHeaders                                                map[string]string
 }
 
+func storeTestApp(t testing.TB, m *Manager, vault string, client Client) {
+	t.Helper()
+	id := client.AppID
+	if id == "" {
+		id = "app-" + digest(client.Issuer)[:16]
+	}
+	_, err := m.PutApp(context.Background(), vault, id, AppInput{
+		ClientID: client.ID, ClientSecret: &client.Secret, Issuer: &client.Issuer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newAuthority(t *testing.T, manager *Manager) *authority {
 	t.Helper()
 	a := &authority{expires: 3600, codes: make(map[string]url.Values), refresh: make(map[string]string), register: true}
@@ -470,7 +484,7 @@ func TestDiscoveryOIDCFallbackAndMetadataClient(t *testing.T) {
 	a.oidc = true
 	a.register = false
 	a.metadata = true
-	probe, err := m.Probe(context.Background(), vault, a.server.URL+"/mcp")
+	probe, err := m.Probe(context.Background(), vault, a.server.URL+"/mcp", "")
 	if err != nil || probe.Client != "metadata" || a.registrations != 0 {
 		t.Fatal("probe did not use OIDC/CIMD without registering")
 	}
@@ -478,7 +492,7 @@ func TestDiscoveryOIDCFallbackAndMetadataClient(t *testing.T) {
 	if id != m.config.MetadataURI {
 		t.Fatal("CIMD URL was not the client ID")
 	}
-	probe, err = m.Probe(context.Background(), vault, a.server.URL+"/public")
+	probe, err = m.Probe(context.Background(), vault, a.server.URL+"/public", "")
 	if err != nil || probe.OAuth {
 		t.Fatal("public resource was reported OAuth-protected")
 	}
@@ -487,27 +501,23 @@ func TestDiscoveryOIDCFallbackAndMetadataClient(t *testing.T) {
 func TestConfiguredAppPreferenceAndUnsupportedIssuer(t *testing.T) {
 	m, _, vault := testManager(t)
 	discovery := &Discovery{Server: oauthex.AuthServerMeta{Issuer: "https://github.com/login/oauth", ClientIDMetadataDocumentSupported: false}}
-	if _, err := m.chooseClient(context.Background(), vault, discovery, false, ""); err == nil {
+	if _, err := m.chooseClient(context.Background(), vault, discovery, false, "", ""); err == nil {
 		t.Fatal("missing app did not fail")
 	} else if unsupported, ok := err.(*Failure); !ok || unsupported.Code != "registration_unsupported" {
 		t.Fatal("missing unsupported-registration error")
 	}
-	if err := m.StoreApp(context.Background(), "", Client{Issuer: discovery.Server.Issuer, ID: "install-client", Secret: "synthetic-install-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	client, err := m.chooseClient(context.Background(), vault, discovery, true, "")
+	storeTestApp(t, m, "", Client{Issuer: discovery.Server.Issuer, ID: "install-client", Secret: "synthetic-install-secret"})
+	client, err := m.chooseClient(context.Background(), vault, discovery, true, "", "")
 	if err != nil || client.ID != "install-client" || client.Source != "install" {
 		t.Fatal("install app fallback failed")
 	}
-	if err := m.StoreApp(context.Background(), vault, Client{Issuer: discovery.Server.Issuer, ID: "vault-client", Secret: "synthetic-vault-secret"}); err != nil {
-		t.Fatal(err)
-	}
-	client, err = m.chooseClient(context.Background(), vault, discovery, true, "")
+	storeTestApp(t, m, vault, Client{Issuer: discovery.Server.Issuer, ID: "vault-client", Secret: "synthetic-vault-secret"})
+	client, err = m.chooseClient(context.Background(), vault, discovery, true, "", "")
 	if err != nil || client.ID != "vault-client" || client.Source != "vault" {
 		t.Fatal("vault app did not override install app")
 	}
 	discovery.Server.Issuer = "https://unknown.example.com"
-	if _, err := m.chooseClient(context.Background(), vault, discovery, false, ""); err == nil {
+	if _, err := m.chooseClient(context.Background(), vault, discovery, false, "", ""); err == nil {
 		t.Fatal("unknown non-registering issuer accepted")
 	}
 }
@@ -544,7 +554,7 @@ func TestClientNameRegistrationReuseAndRename(t *testing.T) {
 	ctx := context.Background()
 	resource := a.server.URL + "/mcp"
 	for _, name := range []string{"My Agent", "My Agent", ""} {
-		if _, err := m.StartNamed(ctx, vault, resource, name); err != nil {
+		if _, err := m.StartNamed(ctx, vault, resource, name, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -552,11 +562,20 @@ func TestClientNameRegistrationReuseAndRename(t *testing.T) {
 		t.Fatalf("expected one registration named My Agent, got %d %v", a.registrations, a.names)
 	}
 	// A rename registers again; the old client stays while sign-ins are pending.
-	if _, err := m.StartNamed(ctx, vault, resource, "Renamed"); err != nil {
+	if _, err := m.StartNamed(ctx, vault, resource, "Renamed", ""); err != nil {
 		t.Fatal(err)
 	}
 	if a.registrations != 2 || a.names[1] != "Renamed" || a.deletions != 0 {
 		t.Fatalf("rename: registrations=%d names=%v deletions=%d", a.registrations, a.names, a.deletions)
+	}
+	if _, err := m.repo.db.Exec(`DELETE FROM gateway_oauth_records WHERE kind='state'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.StartNamed(ctx, vault, resource, "Third", ""); err != nil {
+		t.Fatal(err)
+	}
+	if a.registrations != 3 || a.deletions != 1 {
+		t.Fatalf("retire: registrations=%d deletions=%d", a.registrations, a.deletions)
 	}
 }
 

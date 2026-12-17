@@ -35,12 +35,12 @@ type Started struct {
 }
 
 func (m *Manager) Start(ctx context.Context, vault, resource string) (*Started, error) {
-	return m.StartNamed(ctx, vault, resource, "")
+	return m.StartNamed(ctx, vault, resource, "", "")
 }
 
 // StartNamed is Start with the client_name to register under, e.g. the agent
 // group's display name. Empty keeps the existing registration's name.
-func (m *Manager) StartNamed(ctx context.Context, vault, resource, clientName string, appID ...string) (*Started, error) {
+func (m *Manager) StartNamed(ctx context.Context, vault, resource, clientName, appID string) (*Started, error) {
 	discovery, err := m.discover(ctx, resource)
 	if err != nil {
 		return nil, err
@@ -60,10 +60,9 @@ func (m *Manager) StartNamed(ctx context.Context, vault, resource, clientName st
 	defer unlock()
 	account := Account{Key: accountKey(resource), ResourceURL: resource, Resource: discovery.Resource.Resource,
 		Issuer: discovery.Server.Issuer, Metadata: discovery.Server, Scopes: strings.Join(discovery.Resource.ScopesSupported, " ")}
-	if identity, ok := ctx.Value(managedFlowKey{}).(managedFlowIdentity); ok {
+	identity, managed := ctx.Value(managedFlowKey{}).(managedFlowIdentity)
+	if managed {
 		account.Key = identity.Connection
-	}
-	if identity, ok := ctx.Value(managedFlowKey{}).(managedFlowIdentity); ok {
 		account.ConnectionID = identity.Connection
 		if identity.Scopes != nil {
 			if err := validScopes(identity.Scopes); err != nil {
@@ -89,7 +88,7 @@ func (m *Manager) StartNamed(ctx context.Context, vault, resource, clientName st
 	} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	client, err := m.chooseClient(ctx, vault, discovery, true, clientName, appID...)
+	client, err := m.chooseClient(ctx, vault, discovery, true, clientName, appID)
 	if err != nil {
 		return nil, err
 	}
@@ -280,7 +279,7 @@ func (m *Manager) List(ctx context.Context, vault string) ([]AccountInfo, error)
 	return items, nil
 }
 
-func (m *Manager) Probe(ctx context.Context, vault, resource string, appID ...string) (*ProbeInfo, error) {
+func (m *Manager) Probe(ctx context.Context, vault, resource, appID string) (*ProbeInfo, error) {
 	discovery, err := m.discover(ctx, resource)
 	if err != nil {
 		return nil, err
@@ -290,7 +289,7 @@ func (m *Manager) Probe(ctx context.Context, vault, resource string, appID ...st
 		return info, nil
 	}
 	info.Issuer = discovery.Server.Issuer
-	client, err := m.chooseClient(ctx, vault, discovery, false, "", appID...)
+	client, err := m.chooseClient(ctx, vault, discovery, false, "", appID)
 	if err != nil {
 		var unsupported *Failure
 		if errors.As(err, &unsupported) && unsupported.Code == "registration_unsupported" {

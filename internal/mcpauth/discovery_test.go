@@ -74,7 +74,7 @@ func TestDiscoveryValidatesPublicMCP(t *testing.T) {
 			}))
 			defer server.Close()
 			m.client = server.Client()
-			probe, err := m.Probe(context.Background(), library, server.URL+"/mcp")
+			probe, err := m.Probe(context.Background(), library, server.URL+"/mcp", "")
 			if test.public {
 				if err != nil || probe.OAuth {
 					t.Fatal("valid public MCP was not recognized", probe, err)
@@ -121,7 +121,7 @@ func TestDiscoveryClosesPublicSSEAfterInitialization(t *testing.T) {
 	defer server.Close()
 	m.client = server.Client()
 	m.client.Timeout = time.Second
-	if probe, err := m.Probe(context.Background(), library, server.URL+"/mcp"); err != nil || probe.OAuth {
+	if probe, err := m.Probe(context.Background(), library, server.URL+"/mcp", ""); err != nil || probe.OAuth {
 		t.Fatal("public SSE discovery waited for the stream to finish", probe, err)
 	}
 	select {
@@ -192,7 +192,7 @@ func TestDiscoveryLegacySSEFallback(t *testing.T) {
 			defer server.Close()
 			m.client = server.Client()
 			m.client.Timeout = time.Second
-			probe, err := m.Probe(context.Background(), library, server.URL+"/sse")
+			probe, err := m.Probe(context.Background(), library, server.URL+"/sse", "")
 			if mode == "non-mcp" {
 				var failure *Failure
 				if !errors.As(err, &failure) || failure.Code != "invalid_mcp_response" ||
@@ -244,7 +244,7 @@ func TestDiscoveryTerminatesTemporarySessions(t *testing.T) {
 			}))
 			defer server.Close()
 			m.client = server.Client()
-			probe, err := m.Probe(context.Background(), library, server.URL+"/mcp")
+			probe, err := m.Probe(context.Background(), library, server.URL+"/mcp", "")
 			select {
 			case <-deleted:
 			default:
@@ -275,7 +275,7 @@ func TestDiscoverySessionCleanupIsBounded(t *testing.T) {
 	defer server.Close()
 	m.client = server.Client()
 	started := time.Now()
-	probe, err := m.Probe(context.Background(), library, server.URL+"/mcp")
+	probe, err := m.Probe(context.Background(), library, server.URL+"/mcp", "")
 	if err != nil || probe.OAuth || time.Since(started) > 3*time.Second {
 		t.Fatal("cleanup failure blocked or changed public discovery", probe, err)
 	}
@@ -330,11 +330,9 @@ func TestPublicInitializationStillDiscoversOAuth(t *testing.T) {
 			roots.AddCert(server.Certificate())
 			m.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{RootCAs: roots, ServerName: "127.0.0.1"}
 			server.URL = strings.Replace(server.URL, "127.0.0.1", "localhost.localdomain", 1)
-			if err := m.StoreApp(context.Background(), library, Client{
+			storeTestApp(t, m, library, Client{
 				AppID: "private-app", Issuer: server.URL, ID: "registered-client", Secret: "synthetic-secret",
-			}); err != nil {
-				t.Fatal(err)
-			}
+			})
 			options, err := m.DiscoverScopes(context.Background(), library, server.URL+"/mcp", "private-app", "")
 			if mode == "invalid-issuer" {
 				if err == nil {

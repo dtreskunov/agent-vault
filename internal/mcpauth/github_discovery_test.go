@@ -33,14 +33,12 @@ func (githubMetadataTransport) RoundTrip(request *http.Request) (*http.Response,
 func TestGitHubTrailingSlashProbe(t *testing.T) {
 	m, _, vault := testManager(t)
 	m.client.Transport = githubMetadataTransport{}
-	probe, err := m.Probe(context.Background(), vault, "https://api.githubcopilot.com/mcp/")
+	probe, err := m.Probe(context.Background(), vault, "https://api.githubcopilot.com/mcp/", "")
 	if err != nil || !probe.OAuth || probe.Code != "registration_unsupported" || probe.Issuer != "https://github.com/login/oauth" {
 		t.Fatalf("GitHub metadata not accepted: %v", err)
 	}
-	if err := m.StoreApp(context.Background(), "", Client{Issuer: "https://github.com/login/oauth", ID: "test-github", Secret: "synthetic"}); err != nil {
-		t.Fatal(err)
-	}
-	probe, err = m.Probe(context.Background(), vault, "https://api.githubcopilot.com/mcp/")
+	storeTestApp(t, m, "", Client{Issuer: "https://github.com/login/oauth", ID: "test-github", Secret: "synthetic"})
+	probe, err = m.Probe(context.Background(), vault, "https://api.githubcopilot.com/mcp/", "")
 	if err != nil || probe.Client != "app" {
 		t.Fatal("configured GitHub app not selected")
 	}

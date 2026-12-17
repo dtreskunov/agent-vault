@@ -96,9 +96,7 @@ func TestScopeDiscoveryIssuerMetadata(t *testing.T) {
 func TestScopeDiscoveryConfiguredAppUsesItsIssuer(t *testing.T) {
 	m, _, library := testManager(t)
 	a := newAuthority(t, m)
-	if err := m.StoreApp(context.Background(), library, Client{AppID: "private-app", Issuer: a.server.URL, ID: "client", Secret: "synthetic-client-secret"}); err != nil {
-		t.Fatal(err)
-	}
+	storeTestApp(t, m, library, Client{AppID: "private-app", Issuer: a.server.URL, ID: "client", Secret: "synthetic-client-secret"})
 	options, err := m.DiscoverScopes(context.Background(), library, "", "private-app", "")
 	if err != nil || options.Issuer != a.server.URL || options.Source != "not_advertised" {
 		t.Fatal("configured app metadata was not inspected", options, err)

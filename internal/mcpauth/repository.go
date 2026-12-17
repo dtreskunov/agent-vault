@@ -190,3 +190,22 @@ func (r *Repository) deleteAccount(ctx context.Context, tx *sql.Tx, vault string
 	}
 	return nil
 }
+
+func (r *Repository) removeAccount(ctx context.Context, vault string, account *Account, removeClient bool) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := r.deleteAccount(ctx, tx, vault, account.Key); err != nil {
+		return err
+	}
+	if removeClient {
+		if _, err := tx.ExecContext(ctx, r.dialect.Rebind(
+			`DELETE FROM gateway_oauth_records WHERE vault_id=? AND kind='client' AND record_key=?`),
+			vault, digest(account.Issuer)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

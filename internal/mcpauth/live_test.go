@@ -21,7 +21,7 @@ func TestLiveGitHubProbe(t *testing.T) {
 	m.client = guardedClient()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	probe, err := m.Probe(ctx, vault, "https://api.githubcopilot.com/mcp/")
+	probe, err := m.Probe(ctx, vault, "https://api.githubcopilot.com/mcp/", "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -120,6 +120,79 @@ func (m *Manager) ForgetConnection(ctx context.Context, vault, key string) error
 	return m.disconnectConnection(ctx, vault, key, true)
 }
 
+func (m *Manager) Disconnect(ctx context.Context, vault, key string) error {
+	appUnlock, err := m.LockApps(ctx)
+	if err != nil {
+		return err
+	}
+	defer appUnlock()
+	unlock, err := m.core.LockVault(ctx, vault)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	account, err := m.repo.Account(ctx, vault, key)
+	if err != nil {
+		return err
+	}
+	accounts, err := m.repo.Accounts(ctx, vault)
+	if err != nil {
+		return err
+	}
+	removeClient := true
+	for _, other := range accounts {
+		if other.Key != key && other.Issuer == account.Issuer {
+			removeClient = false
+		}
+	}
+	pending, err := m.pendingIssuer(ctx, vault, key, account.Issuer)
+	if err != nil {
+		return err
+	}
+	if pending {
+		removeClient = false
+	}
+	cleanupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	m.revoke(cleanupCtx, account)
+	if removeClient {
+		var current Client
+		err := m.repo.get(ctx, vault, "client", digest(account.Issuer), &current)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && current.ID != account.Client.ID {
+			m.deleteClient(cleanupCtx, current)
+		}
+		m.deleteClient(cleanupCtx, account.Client)
+	}
+	return m.repo.removeAccount(ctx, vault, account, removeClient)
+}
+
+func (m *Manager) pendingIssuer(ctx context.Context, vault, exclude, issuer string) (bool, error) {
+	rows, err := m.repo.db.QueryContext(ctx, m.repo.dialect.Rebind(
+		`SELECT ciphertext,nonce FROM gateway_oauth_records WHERE vault_id=? AND kind='state' AND account_key<>? AND expires_at>?`),
+		vault, exclude, m.now().Unix())
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ct, nonce []byte
+		var flow Flow
+		if err := rows.Scan(&ct, &nonce); err != nil {
+			return false, err
+		}
+		if err := m.repo.decode(ct, nonce, &flow); err != nil {
+			return false, err
+		}
+		if flow.Account.Issuer == issuer {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
 func (m *Manager) disconnectConnection(ctx context.Context, vault, key string, localOnly bool) error {
 	appUnlock, err := m.LockApps(ctx)
 	if err != nil {
