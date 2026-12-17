@@ -5,6 +5,12 @@ description: "Pinned, reproducible gateway binaries with checksums and provenanc
 
 ## Current coordinated release
 
+`gw-v0.6.2` adds fresh dynamic registration when restarting managed MCP
+sign-in, revokes a host's socket sessions when its vault grant is removed,
+and applies per-vault proxy limits to socket sessions. Ordinary forms on an
+OAuth token host retain their original handling. This update requires no
+schema migration, token rotation, or repeated consent for existing connections.
+
 `gw-v0.6.1` aligns exact-path credential conflict checks with runtime matching
 and distinguishes binding authorization failures from disabled services.
 Conflict details identify only the effective user's own connections; proxy
@@ -52,7 +58,7 @@ state and verify the published tag's signed provenance before installation.
 From a checkout **or an export of the same commit**, run:
 
 ```bash
-GOOS=linux GOARCH=amd64 sh scripts/build-gateway.sh gw-v0.6.1 "$PWD/agent-vault"
+GOOS=linux GOARCH=amd64 sh scripts/build-gateway.sh gw-v0.6.2 "$PWD/agent-vault"
 ```
 
 This is the canonical gateway build command. The script selects the exact Go
@@ -103,7 +109,7 @@ publishes a release**. Download the workflow artifact for inspection:
 
 ```bash
 gh workflow run gateway-release.yml --repo dtreskunov/agent-vault \
-  --ref bananaclaw -f version=gw-v0.6.1
+  --ref bananaclaw -f version=gw-v0.6.2
 gh run list --repo dtreskunov/agent-vault --workflow gateway-release.yml
 gh run download <run-id> --repo dtreskunov/agent-vault \
   --name gateway-release --dir gateway-dry-run
@@ -122,7 +128,7 @@ workflow dispatch.
 Pin the version and platform; do not install an unpinned `latest` binary:
 
 ```bash
-version=gw-v0.6.1
+version=gw-v0.6.2
 asset="agent-vault_${version}_linux_amd64"
 gh release download "$version" --repo dtreskunov/agent-vault \
   --pattern "$asset" --pattern SHA256SUMS --pattern build-provenance.jsonl
