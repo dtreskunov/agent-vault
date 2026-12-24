@@ -86,6 +86,31 @@ func TestManagedOAuthClientNameValidation(t *testing.T) {
 	}
 }
 
+func TestManagedConnectionReportsClientRegistration(t *testing.T) {
+	f, _, c, state := setupManagedOAuth(t)
+	if c.ClientRegistration != "none" {
+		t.Fatal("unauthorized connection reported a client registration", c.ClientRegistration)
+	}
+	if w := f.complete(c, state, f.user); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	loaded, err := f.s.loadConnection(context.Background(), c.ID)
+	if err != nil || loaded.ClientRegistration != "app" {
+		t.Fatal("configured OAuth app connection did not report its registration", err)
+	}
+	draft := f.create(`{"label":"MCP draft","kind":"mcp_oauth","resource_url":"https://mcp.example.com/mcp"}`)
+	if draft.ClientRegistration != "none" {
+		t.Fatal("draft reported a client registration", draft.ClientRegistration)
+	}
+	// Only dynamically registered clients can be registered again.
+	for _, id := range []string{c.ID, draft.ID} {
+		w := f.call("POST", f.base()+"/connections/"+id+"/oauth/start", `{"fresh_registration":true}`, "")
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "registration_unavailable") {
+			t.Fatal("fresh registration accepted without a dynamic registration", w.Code, w.Body)
+		}
+	}
+}
+
 func TestManagedMCPDraftDiscard(t *testing.T) {
 	f := newManagedFixture(t)
 	c := f.create(`{"label":"MCP draft","kind":"mcp_oauth","resource_url":"https://mcp.example.com/mcp"}`)

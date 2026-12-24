@@ -121,7 +121,10 @@ connection for an explicit retry; they do not silently discard its encrypted sta
 After reviewing that failure, the owner may explicitly remove a disabled,
 unshared OAuth connection locally using `DELETE .../connections/{id}?local_only=true`
 with its latest exact `If-Match` revision. Metadata advertises
-`local_only_removal_allowed` only when this operation is available. Local removal
+`local_only_removal_allowed` only when this operation is available. Connection
+metadata always reports `client_registration`: `dynamic` (RFC 7591), `metadata`
+(client ID metadata document), `app` (configured OAuth app) or `none` (static or
+not yet authorized). `fresh_registration` sign-in is accepted only for `dynamic`. Local removal
 purges that connection's encrypted tokens, pending consent and client state
 without contacting the provider. Provider authorization may remain valid, and
 revocation cannot be retried after the local material is discarded. Other
