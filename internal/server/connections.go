@@ -49,6 +49,7 @@ type connection struct {
 	GrantedScopes           []string          `json:"granted_scopes"`
 	ScopeSource             string            `json:"scope_source,omitempty"`
 	Account                 *string           `json:"account"`
+	ClientRegistration      string            `json:"client_registration"`
 	LocalOnlyRemovalAllowed bool              `json:"local_only_removal_allowed,omitempty"`
 	library                 string
 	sourceRevision          string
@@ -221,7 +222,7 @@ func (s *Server) loadConnection(ctx context.Context, id string) (*connection, er
 	if db == nil {
 		return nil, fmt.Errorf("managed storage unavailable")
 	}
-	c := &connection{Grants: []connectionGrant{}}
+	c := &connection{Grants: []connectionGrant{}, ClientRegistration: "none"}
 	var services, keys, scopes string
 	err := db.QueryRowContext(ctx, d.Rebind(`SELECT c.id,c.owner_user_id,u.display_name,c.library_vault_id,c.label,c.kind,c.status,c.revision,c.services_json,c.keys_json,c.resource_url,c.app_id,c.scopes_json
 		FROM connections c JOIN users u ON u.id=c.owner_user_id WHERE c.id=? AND c.deleted=0`), id).Scan(
@@ -245,6 +246,7 @@ func (s *Server) loadConnection(ctx context.Context, id string) (*connection, er
 		}
 		if a != nil {
 			c.RequestedScopes, c.GrantedScopes, c.ScopeSource, c.Account = a.RequestedScopes, a.GrantedScopes, a.ScopeSource, a.Identity
+			c.ClientRegistration = clientRegistration(a.Client.Kind)
 			if c.Status != "disabled" {
 				if a.Reconnect || a.AccessToken == "" {
 					c.Status = "needs_reconnect"
@@ -288,6 +290,20 @@ func (s *Server) loadConnection(ctx context.Context, id string) (*connection, er
 	sum := sha256.Sum256(append([]byte(c.sourceRevision+"\x00"+handles), raw...))
 	c.Revision = `"` + hex.EncodeToString(sum[:]) + `"`
 	return c, nil
+}
+
+// clientRegistration reports how the connection's OAuth client was established:
+// "dynamic" (RFC 7591 registration), "metadata" (client ID metadata document),
+// "app" (configured OAuth app) or "none" (static, or not yet authorized).
+func clientRegistration(kind string) string {
+	switch kind {
+	case "registered":
+		return "dynamic"
+	case "metadata", "app":
+		return kind
+	default:
+		return "none"
+	}
 }
 func (s *Server) ownedConnection(w http.ResponseWriter, r *http.Request) (*Actor, *connection) {
 	a := s.effectiveManaged(w, r)

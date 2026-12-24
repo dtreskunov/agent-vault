@@ -74,7 +74,7 @@ func (s *Server) handleConnectionOAuthStart(w http.ResponseWriter, r *http.Reque
 		jsonCodedError(w, 409, "connection_identity_conflict", "Create a separate connection for a different resource or OAuth app")
 		return
 	}
-	if in.FreshRegistration && (c.Kind != "mcp_oauth" || c.AppID != "") {
+	if in.FreshRegistration && c.ClientRegistration != "dynamic" {
 		jsonCodedError(w, 400, "registration_unavailable", "Fresh registration is only available for connections using service registration")
 		return
 	}
